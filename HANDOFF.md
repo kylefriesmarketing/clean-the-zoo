@@ -43,6 +43,13 @@ js/data.js      ALL content & tuning: WORLD/FIELD/HABITATS layout, the 120-speci
 js/main.js      the SIM + UI: world gen (seeded), pens/walls, pickup/carry/place,
                 economy, save/load, tutorial, input (kb/mouse/touch), minimap, __ctz
 js/render3d.js  the VIEW: Three.js scene — pure presentation, no game state
+js/animals3d.js PROCEDURAL 3D ANIMALS: ~20 body-plan builders (quad/bird/penguin/
+                owl/fish/ray/snake/lizard/frog/butterfly/primate/turtle/seal/crab/
+                kanga/octopus/jelly/seahorse/starfish/hedgehog/ant/meerkat/squirrel)
+                + a per-species param spec for all 120 → ONE vertex-colored merged
+                BufferGeometry per species (feet at y=0, faces +Z, height/size =
+                spec.h). Same geometry serves life-size displays AND the tiny field
+                collectibles (miniScale). One shared Lambert vertexColors material.
 js/audio.js     WebAudio synth sfx + per-zone ambient beds (no audio files)
 serve.mjs       tiny static server
 lib/three.module.js   vendored Three r160 (self-contained for GitHub Pages)
@@ -140,6 +147,15 @@ progress. Lifetime points after a full clean from zero = 24,500 (+ any test `giv
    per-instance `setColorAt` + `instanceColor.needsUpdate`.
 9. Parent folder's `.git` is EMPTY (no undo there!) — only `clean-the-zoo/.git` is real.
 10. The wheel cycles carry ONLY when no overlay is open (guard in the wheel handler).
+11. **Flat/wide species must use max-dimension normalization** (`n: 'm'` in their
+    animals3d spec): butterflies, stingray, starfish, all snakes/moray, all
+    lizard-plan species. Height-normalizing a flat butterfly once blew it up to a
+    3-sheep wingspan. For those species `h` means "largest dimension", not height.
+12. A player standing INSIDE a glasshouse renders tinted by the translucent wall
+    (green keeper + lavender glass = pale). Looks like a material bug; it isn't.
+13. No base discs under any animal, ever (Kyle's standing rule: toys that have
+    come to life need free legs). Species identity at distance comes from the
+    figurine's own colors, the pen signs, and the hover tooltip.
 
 ## 8. If you have to recreate from nothing
 

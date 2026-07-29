@@ -7,6 +7,7 @@
 // ============================================================================
 
 import * as THREE from '../lib/three.module.js';
+import { animalGeometry, animalHeight, miniScale } from './animals3d.js';
 
 let renderer = null, scene = null, camera = null;
 let VW = 960, VH = 540;
@@ -42,6 +43,7 @@ const _qIdent = new THREE.Quaternion(), _c = new THREE.Color(), _e = new THREE.E
       _q2 = new THREE.Quaternion();
 let clouds = [], waterMat = null, beams = [];
 let motions = [];            // per-species motion class: fly | swim | hop | walk
+let heights = [], miniS = []; // per-species life height / collectible scale factor
 function easeOutBack(t) {
   const c1 = 1.70158, c3 = c1 + 1;
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
@@ -405,37 +407,11 @@ export function rebuildDynamic(props, deco) {
 }
 
 // ---------------------------------------------------------------------------
-// SPECIES ASSETS — standee textures + instanced meshes
-function makeMiniTex(sp) {
-  const cv2 = document.createElement('canvas'); cv2.width = cv2.height = 128;
-  const c = cv2.getContext('2d');
-  c.beginPath(); c.arc(64, 64, 56, 0, Math.PI * 2);
-  c.fillStyle = sp.tint; c.fill();
-  c.lineWidth = 7; c.strokeStyle = 'rgba(255,255,255,.85)'; c.stroke();
-  c.font = '64px "Segoe UI Emoji", sans-serif';
-  c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillText(sp.emoji, 64, 68);
-  return canvasTex(cv2);
-}
-function makeBigTex(sp) {
-  const cv2 = document.createElement('canvas'); cv2.width = cv2.height = 256;
-  const c = cv2.getContext('2d');
-  // soft species-tint aura: keeps look-alike species (butterflies, snakes)
-  // tellable apart at life size — the exact-section rule stays readable
-  const g = c.createRadialGradient(128, 138, 20, 128, 138, 116);
-  g.addColorStop(0, sp.tint + 'aa');
-  g.addColorStop(1, sp.tint + '00');
-  c.fillStyle = g;
-  c.beginPath(); c.arc(128, 138, 116, 0, Math.PI * 2); c.fill();
-  c.font = '204px "Segoe UI Emoji", sans-serif';
-  c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillText(sp.emoji, 128, 140);
-  return canvasTex(cv2);
-}
-
+// SPECIES ASSETS — procedural 3D figurines (animals3d.js), instanced per species
 const HOPPERS = new Set(['treefrog', 'dartfrog', 'bullfrog', 'farmrabbit', 'forestrabbit',
   'arctichare', 'quokka', 'chicken', 'duck', 'goose', 'toucan', 'macaw', 'kookaburra',
   'sugarglider', 'squirrel', 'kangaroo', 'emperor', 'rockhopper']);
+let ANIMAL_MAT = null;   // one vertex-colored material for every animal
 export function speciesAssets(SP) {
   SPl = SP;
   spStart = []; let acc = 0;
@@ -444,15 +420,16 @@ export function speciesAssets(SP) {
     sp.hab === 'butterfly' ? 'fly'
     : (sp.hab === 'aquarium' || sp.key === 'koi' || sp.key === 'mallard' || sp.key === 'swan') ? 'swim'
     : HOPPERS.has(sp.key) ? 'hop' : 'walk');
-  const quad = new THREE.PlaneGeometry(1, 1);
+  ANIMAL_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
+  heights = SP.map(sp => animalHeight(sp.key));
+  miniS = SP.map(sp => miniScale(sp.key));
   miniMeshes = []; bigMeshes = [];
   for (const sp of SP) {
-    const mm2 = new THREE.InstancedMesh(quad,
-      new THREE.MeshBasicMaterial({ map: makeMiniTex(sp), transparent: true, alphaTest: 0.08 }), sp.qty);
+    const geo = animalGeometry(sp.key);   // real 3D toy figurine, feet at y=0
+    const mm2 = new THREE.InstancedMesh(geo, ANIMAL_MAT, sp.qty);
     mm2.frustumCulled = false; mm2.count = 0;
     scene.add(mm2); miniMeshes.push(mm2);
-    const bm = new THREE.InstancedMesh(quad,
-      new THREE.MeshBasicMaterial({ map: makeBigTex(sp), transparent: true, alphaTest: 0.08 }), 5);
+    const bm = new THREE.InstancedMesh(geo, ANIMAL_MAT, 5);
     bm.frustumCulled = false; bm.count = 0;
     scene.add(bm); bigMeshes.push(bm);
   }
@@ -463,11 +440,11 @@ export function speciesAssets(SP) {
     620);
   shadowMesh.frustumCulled = false; shadowMesh.count = 0;
   scene.add(shadowMesh);
-  // carried minis (max 5) + selection ring
+  // carried minis (max 5) + selection ring — geometry swapped per species
   carriedMeshes = [];
   for (let i = 0; i < 5; i++) {
-    const m = new THREE.Mesh(quad, new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.08 }));
-    m.visible = false; m.quaternion.copy(STANDEE_TILT); m.scale.set(26, 26, 1);
+    const m = new THREE.Mesh(animalGeometry(SP[0].key), ANIMAL_MAT);
+    m.visible = false;
     scene.add(m); carriedMeshes.push(m);
   }
   carriedRing = new THREE.Mesh(new THREE.RingGeometry(14, 17, 32),
@@ -638,52 +615,65 @@ export function frame(io) {
   if (io.moveAngle !== null && io.moveAngle !== undefined) playerGroup.rotation.y = io.moveAngle;
   playerShadow.position.set(P.x, 0.6, P.y);
 
-  // field collectibles — instanced standees, bob baked per id
+  // field collectibles — tiny 3D figurines, each with its own idle hop + facing
   for (let i = 0; i < SPl.length; i++) {
     const mesh = miniMeshes[i], start = spStart[i], qty = SPl[i].qty;
+    const mk = miniS[i];
     let n = 0;
     for (let k = 0; k < qty; k++) {
       const s = G.spawns[start + k];
       if (!s || s.st !== 0) continue;
-      const bob = Math.sin(simT * 3 + s.id * 1.7) * 2.5;
-      _p.set(s.x, 16 + bob, s.y);
-      _s.set(31, 31, 1);
-      _m.compose(_p, STANDEE_TILT, _s);
+      const bob = Math.abs(Math.sin(simT * 2.4 + s.id * 1.7)) * 2.0;
+      _p.set(s.x, bob, s.y);
+      _s.set(mk, mk, mk);
+      _e.set(0, (s.id * 2.399) % 6.283 - 3.14, 0);   // stable scattered facings
+      _q.setFromEuler(_e);
+      _m.compose(_p, _q, _s);
       mesh.setMatrixAt(n++, _m);
     }
     if (mesh.count !== n || n) mesh.instanceMatrix.needsUpdate = true;
     mesh.count = n;
   }
 
-  // life-size displays + shared blob shadows — each species moves like itself
+  // life-size displays + shared blob shadows — real figurines that face where
+  // they're going, and each species moves like itself
   let shN = 0;
   for (let i = 0; i < SPl.length; i++) {
     const mesh = bigMeshes[i], list = G.displays[i];
     let n = 0;
-    const size = (SPl[i].hab === 'butterfly' || SPl[i].key === 'leafant') ? 46 : 72;
+    const size = heights[i];
     const motion = motions[i];
     for (const d of list) {
-      const grow = (0.3 + 0.7 * easeOutBack(d.born)) * size;   // overshoot pop on transform
+      const grow = 0.3 + 0.7 * easeOutBack(d.born);            // overshoot pop on transform
       const ph = d.x;
-      let lift = 0, rotZ = 0;
-      if (motion === 'fly') { lift = 15 + Math.sin(simT * 1.7 + ph) * 7; rotZ = Math.sin(simT * 9 + ph) * 0.14; }
-      else if (motion === 'swim') { lift = 5 + Math.sin(simT * 1.3 + ph) * 4; rotZ = Math.sin(simT * 2 + ph) * 0.08; }
+      let lift = 0, roll = 0;
+      if (motion === 'fly') { lift = 16 + Math.sin(simT * 1.7 + ph) * 7; roll = Math.sin(simT * 9 + ph) * 0.16; }
+      else if (motion === 'swim') { lift = 10 + Math.sin(simT * 1.3 + ph) * 5; roll = Math.sin(simT * 2 + ph) * 0.08; }
       else if (motion === 'hop' && d.mode === 'walk') lift = Math.abs(Math.sin(simT * 9 + ph)) * 8;
-      else if (d.mode === 'walk') lift = Math.abs(Math.sin(simT * 8 + ph)) * 4;
-      _p.set(d.x, grow * 0.44 + lift, d.y);
-      _s.set(grow, grow, 1);
-      _q.copy(d.mode === 'sleep' ? SLEEP_TILT : STANDEE_TILT);
-      const spinY = d.born < 1 ? (1 - d.born) * 2.2 : 0;       // newborn twirl
-      if (rotZ || spinY) {
-        _e.set(0, spinY, rotZ);
-        _q.multiply(_q2.setFromEuler(_e));
+      else if (d.mode === 'walk') lift = Math.abs(Math.sin(simT * 8 + ph)) * 3;
+      // smooth-turn toward the wander target (view-only heading, stored on d)
+      let tv = d.vang ?? ((d.x * 2.399) % 6.283 - 3.14);
+      if (d.mode === 'walk') {
+        const ta = Math.atan2(d.tx - d.x, d.ty - d.y);
+        let diff = ta - tv;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        tv += diff * Math.min(1, dt * 6);
       }
+      d.vang = tv;
+      if (d.mode === 'sleep') roll = 0.42;                      // dozing lean
+      const spinY = d.born < 1 ? (1 - d.born) * 2.2 : 0;        // newborn twirl
+      _p.set(d.x, lift, d.y);
+      _s.set(grow, grow, grow);
+      _e.set(0, tv + spinY, 0);
+      _q.setFromEuler(_e);
+      if (roll) _q.multiply(_q2.setFromEuler(_e.set(0, 0, roll)));
       _m.compose(_p, _q, _s);
       mesh.setMatrixAt(n++, _m);
       if (shN < 618) {
-        _p.set(d.x, 0.5, d.y + 4);
-        const sh = motion === 'fly' ? 0.2 : 0.34;              // fliers cast smaller shadows
-        _s.set(size * sh, size * sh * 0.58, 1);
+        _p.set(d.x, 0.5, d.y + 2);
+        const sh = motion === 'fly' ? 0.22 : 0.42;              // fliers cast smaller shadows
+        _s.set(size * sh, size * sh * 0.62, 1);
         _m.compose(_p, _shadowQuat, _s);
         shadowMesh.setMatrixAt(shN++, _m);
       }
@@ -694,18 +684,19 @@ export function frame(io) {
   shadowMesh.count = shN;
   shadowMesh.instanceMatrix.needsUpdate = true;
 
-  // carried minis trail behind the player
+  // carried minis trot behind the player, facing the way they're going
   for (let i = 0; i < 5; i++) {
     const m = carriedMeshes[i];
     if (i < G.carried.length && carriedPos[i]) {
       const sp = SPl[G.spawns[G.carried[i]].sp];
       if (m.userData.sp !== sp.idx) {
-        m.material.map = miniMeshes[sp.idx].material.map;
-        m.material.needsUpdate = true;
+        m.geometry = animalGeometry(sp.key);
+        m.scale.setScalar(miniS[sp.idx]);
         m.userData.sp = sp.idx;
       }
-      const bob = Math.sin(simT * 5 + i * 2) * 2;
-      m.position.set(carriedPos[i].x, 26 + bob, carriedPos[i].y);
+      const bob = Math.abs(Math.sin(simT * 6 + i * 2)) * 2.4;
+      m.position.set(carriedPos[i].x, bob, carriedPos[i].y);
+      m.rotation.y = io.moveAngle ?? 0;
       m.visible = true;
       if (i === G.sel) {
         carriedRing.position.set(carriedPos[i].x, 1.1, carriedPos[i].y);
