@@ -140,7 +140,7 @@ const G = {
   elapsed: 0, best: null,
   complete: false,
   tut: 0, tutTargetSp: null,     // 0..3 steps, 4 = done
-  settings: { mute: false, particles: true },
+  settings: { mute: false, particles: true, zoom: 1 },
   props: [], deco: [],
   wranglerCd: 0,
 };
@@ -279,7 +279,10 @@ function placeById(id, silent) {
   const ci = G.carried.indexOf(id);
   if (ci >= 0) { G.carried.splice(ci, 1); if (G.sel >= G.carried.length) G.sel = Math.max(0, G.carried.length - 1); }
   G.placedBySp[s.sp]++; G.placedByHab[hab.key]++; G.placedTotal++;
-  if (ready3d) r3d.updateSign(s.sp, G.placedBySp[s.sp], sp.qty);
+  if (ready3d) {
+    r3d.updateSign(s.sp, G.placedBySp[s.sp], sp.qty);
+    if (G.placedBySp[s.sp] === sp.qty) r3d.setPenFlags(G.placedBySp);   // pennant up
+  }
   // life-size display (representative cap of 5; counter shows true count)
   if (G.displays[s.sp].length < 5) {
     // south-biased so standees don't visually spill over the pen behind them
@@ -477,15 +480,25 @@ window.addEventListener('keydown', e => {
   if (k === 'g') togglePanel('ov-guide');
   if (k === 'b') togglePanel('ov-awards');
   if (k === 'escape') { hide('ov-upg'); hide('ov-guide'); hide('ov-awards'); }
+  if (k === '=' || k === '+') zoomBy(-0.15);
+  if (k === '-' || k === '_') zoomBy(0.15);
   if (k >= '1' && k <= '5') { const i = +k - 1; if (i < G.carried.length) { G.sel = i; sfx.select(); ui.carry(); } }
   if (k === 'tab') { cycleCarry(1); e.preventDefault(); }
 });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+function zoomBy(d) {
+  if (!ready3d) return;
+  G.settings.zoom = r3d.setZoom(r3d.getZoom() + d);
+  saveGame();
+}
 window.addEventListener('wheel', e => {
   if (document.getElementById('ov-upg').style.display === 'flex' ||
-      document.getElementById('ov-guide').style.display === 'flex') return;
+      document.getElementById('ov-guide').style.display === 'flex' ||
+      document.getElementById('ov-awards').style.display === 'flex') return;
+  // shift+wheel (or ctrl) zooms the camera; plain wheel cycles the carry slots
+  if (e.shiftKey || e.ctrlKey) { zoomBy(e.deltaY > 0 ? 0.12 : -0.12); e.preventDefault(); return; }
   cycleCarry(e.deltaY > 0 ? 1 : -1);
-});
+}, { passive: false });
 cv.addEventListener('mousemove', e => {
   mouse.x = e.clientX; mouse.y = e.clientY;
   const gp = ready3d && r3d.groundPoint(e.clientX, e.clientY);
@@ -525,6 +538,22 @@ function setupTouch() {
     nub.style.left = '38px'; nub.style.top = '38px';
   };
   joy.addEventListener('pointerup', end); joy.addEventListener('pointercancel', end);
+  // two-finger pinch = camera zoom
+  const pts = new Map();
+  let pinch0 = 0, zoom0 = 1;
+  cv.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') pts.set(e.pointerId, e); });
+  cv.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'touch' || !pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, e);
+    if (pts.size !== 2) return;
+    const [a, b] = [...pts.values()];
+    const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (!pinch0) { pinch0 = d; zoom0 = r3d.getZoom(); return; }
+    G.settings.zoom = r3d.setZoom(zoom0 * (pinch0 / Math.max(1, d)));
+  });
+  const endPt = e => { pts.delete(e.pointerId); if (pts.size < 2) { if (pinch0) saveGame(); pinch0 = 0; } };
+  cv.addEventListener('pointerup', endPt);
+  cv.addEventListener('pointercancel', endPt);
   document.getElementById('tb-act').addEventListener('pointerdown', () => { unlock(); actionKey(); });
   document.getElementById('tb-drop').addEventListener('pointerdown', () => dropSelected());
   document.getElementById('tb-cycle').addEventListener('pointerdown', () => cycleCarry(1));
@@ -718,6 +747,25 @@ function drawMinimap() {
     c.strokeStyle = '#ffd75e'; c.lineWidth = 3;
     c.strokeRect(r.x * k - 2, r.y * k - 2, r.w * k + 4, r.h * k + 4);
     c.globalAlpha = 1;
+  }
+  // remaining animals as faint dots — the endgame straggler-finder. Sampled
+  // (every 4th) so 1,500 dots never cost anything; density still reads true.
+  if (!G.complete) {
+    c.fillStyle = 'rgba(255,255,255,.55)';
+    for (let i = 0; i < G.spawns.length; i += 4) {
+      const s = G.spawns[i];
+      if (s.st !== 0) continue;
+      c.fillRect(s.x * k - 1, s.y * k - 1, 2, 2);
+    }
+    // when only a handful are left, mark every one clearly
+    const left = G.spawns.length - G.placedTotal;
+    if (left > 0 && left <= 40) {
+      c.fillStyle = '#ffd75e';
+      for (const s of G.spawns) {
+        if (s.st !== 0) continue;
+        c.beginPath(); c.arc(s.x * k, s.y * k, 3, 0, Math.PI * 2); c.fill();
+      }
+    }
   }
   // carry waypoint: dashed line from you to the target pen + a pulsing marker
   const wp = carryWaypoint();
@@ -1052,6 +1100,8 @@ window.__ctz = {
   load: loadGame,
   hardReset() { resetting = true; localStorage.removeItem(SAVE_KEY); localStorage.removeItem(META_KEY); location.reload(); },
   meta: () => META,
+  zoom(z) { if (z !== undefined) { G.settings.zoom = r3d.setZoom(z); saveGame(); } return r3d.getZoom(); },
+  rstats() { const s = r3d.stats(); return { ...s, loose: G.spawns.length - G.placedTotal }; },
   enter() { const b = document.getElementById('btn-enter'); if (b) b.click(); },
   msg,
   shot(w = 1600, h = 900) {
@@ -1071,6 +1121,7 @@ function boot() {
                    props: G.props, deco: G.deco });
   r3d.speciesAssets(SP);
   r3d.refreshAllSigns(G.placedBySp);
+  r3d.setZoom(G.settings.zoom || 1);
   ready3d = true;
   resize();
   setupTouch();

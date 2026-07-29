@@ -26,6 +26,7 @@ let carriedMeshes = [], carriedRing = null;
 let whistleRing = null, pickupRing = null;
 let tutCone = null, tutRing = null, tutOrbit = null;
 let wpRing = null, wpBeam = null, wpArrow = null;
+let flagPoleIM = null, flagClothIM = null;
 let penSlabs = [];       // per pen: { mesh, base:Color }
 let signCtxs = [];       // per pen: { canvas, ctx, tex }
 const flashes = [];      // { idx, t }
@@ -277,8 +278,91 @@ export function buildWorld(cfg) {
   }
   worldGroup.add(frameIM, slabIM, postIM);
 
+  // a pennant flies over every FINISHED pen (count set by setPenFlags)
+  const flagGrp = new THREE.Group();
+  flagPoleIM = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.2, 1.2, 34, 6),
+    new THREE.MeshLambertMaterial({ color: 0xd8d2c4 }), PENS.length);
+  flagClothIM = new THREE.InstancedMesh(unitBox,
+    new THREE.MeshLambertMaterial({ color: 0x7fe08a }), PENS.length);
+  flagPoleIM.count = 0; flagClothIM.count = 0;
+  flagGrp.add(flagPoleIM, flagClothIM);
+  worldGroup.add(flagGrp);
+
   // themed pen dressing (all instanced / shared, view-only flourish)
   buildPenDressing(unitBox);
+
+  // themed pair of landmarks flanking each habitat gate — so every entrance
+  // is recognisable from across the lawn
+  const GATE_PROP = {
+    aquarium: 'coral', reptile: 'boulder', outback: 'boulder', jungle: 'palm',
+    savanna: 'acacia', arctic: 'berg', farm: 'haystack', butterfly: 'bloom',
+    pond: 'reeds', forest: 'pine',
+  };
+  const gp = new THREE.Group();
+  for (const hk of HAB_KEYS) {
+    const h = HABITATS[hk]; if (!h.gatePos) continue;
+    const kind = GATE_PROP[hk] || 'boulder';
+    const horiz = h.gate === 'N' || h.gate === 'S';
+    for (const side of [-1, 1]) {
+      const gx = h.gatePos.x + (horiz ? side * 105 : 0);
+      const gz = h.gatePos.y + (horiz ? 0 : side * 105);
+      const out = h.gate === 'N' ? -46 : h.gate === 'S' ? 46 : 0;
+      const outX = h.gate === 'W' ? -46 : h.gate === 'E' ? 46 : 0;
+      const g = new THREE.Group();
+      const put = (geo, col, y, sc = 1, rx = 0) => {
+        const m2 = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: col }));
+        m2.position.y = y; m2.scale.setScalar(sc); m2.rotation.x = rx; g.add(m2); return m2;
+      };
+      if (kind === 'coral') {
+        put(new THREE.ConeGeometry(11, 42, 7), 0xf07aa8, 21);
+        put(new THREE.SphereGeometry(9, 8, 6), 0xffb03d, 40);
+        put(new THREE.ConeGeometry(7, 26, 6), 0x6fd8e8, 13).position.x = 14;
+      } else if (kind === 'palm') {
+        put(new THREE.CylinderGeometry(4, 6, 62, 7), 0x8a6a3e, 31);
+        for (let i = 0; i < 5; i++) {
+          const f = put(new THREE.SphereGeometry(15, 7, 5), 0x3f9a44, 62, 1);
+          f.scale.set(1.5, 0.16, 0.6);
+          f.rotation.y = i * 1.26; f.position.x = Math.cos(i * 1.26) * 13;
+          f.position.z = Math.sin(i * 1.26) * 13;
+        }
+      } else if (kind === 'acacia') {
+        put(new THREE.CylinderGeometry(4, 7, 48, 7), 0x8a7050, 24);
+        const cap = put(new THREE.SphereGeometry(26, 10, 6), 0x6a9a4a, 52);
+        cap.scale.set(1, 0.35, 1);
+      } else if (kind === 'berg') {
+        put(new THREE.ConeGeometry(20, 44, 5), 0xdff0fa, 22);
+        put(new THREE.ConeGeometry(11, 26, 5), 0xf4fbff, 13).position.set(16, 0, 8);
+      } else if (kind === 'haystack') {
+        const s2 = put(new THREE.CylinderGeometry(17, 20, 30, 9), 0xd9b45e, 15);
+        put(new THREE.ConeGeometry(21, 16, 9), 0xc9a44e, 38);
+      } else if (kind === 'bloom') {
+        put(new THREE.CylinderGeometry(2.5, 2.5, 40, 6), 0x4a8a3a, 20);
+        put(new THREE.SphereGeometry(13, 9, 7), 0xf0d02a, 44);
+        for (let i = 0; i < 6; i++) {
+          const pet = put(new THREE.SphereGeometry(8, 7, 5), 0xe88ad0, 44);
+          pet.scale.set(1, 0.35, 1);
+          pet.position.set(Math.cos(i) * 15, 44, Math.sin(i) * 15);
+        }
+      } else if (kind === 'reeds') {
+        for (let i = 0; i < 5; i++) {
+          const r2 = put(new THREE.CylinderGeometry(1.8, 2.4, 34 + i * 5, 5), 0x6a9a4a, 17 + i * 2.5);
+          r2.position.x = (i - 2) * 7;
+          const tip = put(new THREE.CapsuleGeometry(3.4, 8, 3, 6), 0x7a5230, 36 + i * 5);
+          tip.position.x = (i - 2) * 7;
+        }
+      } else if (kind === 'pine') {
+        put(new THREE.CylinderGeometry(4, 5, 26, 6), 0x6b4a2e, 13);
+        put(new THREE.ConeGeometry(19, 34, 8), 0x2f6a45, 38);
+        put(new THREE.ConeGeometry(14, 26, 8), 0x2f6a45, 56);
+      } else {
+        const b = put(new THREE.DodecahedronGeometry(20), 0x8f8d84, 13);
+        b.scale.y = 0.7;
+      }
+      g.position.set(gx + outX, 0, gz + out);
+      gp.add(g);
+    }
+  }
+  worldGroup.add(gp);
 
   // drifting cloud shadows over the whole zoo
   clouds = [];
@@ -506,8 +590,9 @@ export function speciesAssets(SP) {
   miniS = SP.map(sp => miniScale(sp.key));
   miniMeshes = []; bigMeshes = [];
   for (const sp of SP) {
-    const geo = animalGeometry(sp.key);   // real 3D toy figurine, feet at y=0
-    const mm2 = new THREE.InstancedMesh(geo, ANIMAL_MAT, sp.qty);
+    const geo = animalGeometry(sp.key);            // detailed: life-size + carried
+    const lo = animalGeometry(sp.key, true);       // low-poly: the 1,500 field minis
+    const mm2 = new THREE.InstancedMesh(lo, ANIMAL_MAT, sp.qty);
     mm2.frustumCulled = false; mm2.count = 0;
     scene.add(mm2); miniMeshes.push(mm2);
     const bm = new THREE.InstancedMesh(geo, ANIMAL_MAT, 5);
@@ -709,6 +794,26 @@ function penIdxOf(spIdx) {
 }
 export function refreshAllSigns(placedBySp) {
   for (const pen of CFG.PENS) updateSign(pen.sp.idx, placedBySp[pen.sp.idx], pen.sp.qty);
+  setPenFlags(placedBySp);
+}
+// pennants over completed pens — rebuilt only when a species finishes (rare)
+export function setPenFlags(placedBySp) {
+  if (!flagPoleIM) return;
+  let n = 0;
+  for (const pen of CFG.PENS) {
+    if (placedBySp[pen.sp.idx] < pen.sp.qty) continue;
+    const fx = pen.x + 12, fz = pen.y + 12;
+    _p.set(fx, 17, fz); _s.set(1, 1, 1);
+    _m.compose(_p, _qIdent, _s);
+    flagPoleIM.setMatrixAt(n, _m);
+    _p.set(fx + 8, 28, fz); _s.set(15, 9, 1.5);
+    _m.compose(_p, _qIdent, _s);
+    flagClothIM.setMatrixAt(n, _m);
+    n++;
+  }
+  flagPoleIM.count = n; flagClothIM.count = n;
+  flagPoleIM.instanceMatrix.needsUpdate = true;
+  flagClothIM.instanceMatrix.needsUpdate = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -755,15 +860,18 @@ export function groundPoint(clientX, clientY) {
 // ---------------------------------------------------------------------------
 // PER-FRAME
 const camCur = new THREE.Vector3(1500, 330, 2600);
+let camZoom = 1;                        // 0.6 = close, 1.7 = wide
+export function setZoom(z) { camZoom = Math.max(0.6, Math.min(1.7, z)); return camZoom; }
+export function getZoom() { return camZoom; }
 export function frame(io) {
   const { G, simT, dt, nearSpawn, tutTarget, whistleRadius, showWhistle, carriedPos } = io;
   const P = G.player;
 
   // camera follow (fixed yaw — south of player, looking north)
-  _v.set(P.x, 285, P.y + 315);
+  _v.set(P.x, 285 * camZoom, P.y + 315 * camZoom);
   camCur.lerp(_v, Math.min(1, dt * 6));
   camera.position.copy(camCur);
-  camera.lookAt(camCur.x, 0, camCur.z - 345);
+  camera.lookAt(camCur.x, 0, camCur.z - 345 * camZoom);
 
   // player rig
   const moving = !!(P.vx || P.vy || io.moving);
@@ -771,7 +879,11 @@ export function frame(io) {
   if (io.moveAngle !== null && io.moveAngle !== undefined) playerGroup.rotation.y = io.moveAngle;
   playerShadow.position.set(P.x, 0.6, P.y);
 
-  // field collectibles — tiny 3D figurines, each with its own idle hop + facing
+  // field collectibles — tiny 3D figurines, each with its own idle hop + facing.
+  // Culled to a box around the view (camera looks north with fixed yaw, so this
+  // is exact enough): everything behind the camera or far ahead is skipped, which
+  // keeps the 1,500-object field cheap on mobile.
+  const cullBack = P.y + 300, cullFront = P.y - 1500 * camZoom, cullSide = 1150 * camZoom;
   for (let i = 0; i < SPl.length; i++) {
     const mesh = miniMeshes[i], start = spStart[i], qty = SPl[i].qty;
     const mk = miniS[i];
@@ -779,6 +891,7 @@ export function frame(io) {
     for (let k = 0; k < qty; k++) {
       const s = G.spawns[start + k];
       if (!s || s.st !== 0) continue;
+      if (s.y > cullBack || s.y < cullFront || Math.abs(s.x - P.x) > cullSide) continue;
       const bob = Math.abs(Math.sin(simT * 2.4 + s.id * 1.7)) * 2.0;
       _p.set(s.x, bob, s.y);
       _s.set(mk, mk, mk);
@@ -787,7 +900,7 @@ export function frame(io) {
       _m.compose(_p, _q, _s);
       mesh.setMatrixAt(n++, _m);
     }
-    if (mesh.count !== n || n) mesh.instanceMatrix.needsUpdate = true;
+    if (n || mesh.count) mesh.instanceMatrix.needsUpdate = true;
     mesh.count = n;
   }
 
@@ -970,6 +1083,15 @@ const _red = new THREE.Color(0xff4a3a);
 const _shadowQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
 
 // ---------------------------------------------------------------------------
+// how much the view-box cull is actually saving (drawn vs still-loose minis)
+export function stats() {
+  let drawn = 0, big = 0;
+  for (const m of miniMeshes) drawn += m.count;
+  for (const m of bigMeshes) big += m.count;
+  return { minisDrawn: drawn, displaysDrawn: big, zoom: camZoom,
+           calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
+}
+
 export function shot(w = 1600, h = 900) {
   renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();

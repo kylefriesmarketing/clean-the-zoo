@@ -96,6 +96,7 @@ stops at 0 (looked like a completion bug; it was the harness).
 - `.sweep(n)` — teleport→pickup→teleport→place n animals through real functions
 - `.buy(key)` `.give(n)` — economy; `.save()` `.hardReset()` `.enter()` (title button)
 - `.meta()` — the live badges/missions state (lifetime, speciesEver, badges…)
+- `.zoom(z)` — camera zoom 0.6–1.7 (persisted); `.rstats()` — render counters
 - `.shot(w,h)` — offscreen screenshot (see traps §7)
 - `window.__ctzErrors` — captured console/window errors; **must stay 0**
 
@@ -188,7 +189,16 @@ if ever wanted, is commit `9b54741`.
    Plus **carry waypoints**: the selected animal's pen gets a cyan ring + light
    column, a floating chevron points the way, and the minimap draws a dashed
    line to it (suppressed while the tutorial owns guidance, `G.tut < 3`).
-2. **Mobile pass**: touch works; needs a real-device perf check (instancing helped;
+2. **Performance** — measured, not guessed, via `__ctz.rstats()` (drawn minis,
+   draw calls, triangles). The 1,500 field minis use a **low-poly LOD build**
+   (`animalGeometry(key, true)` — halved segment counts; they're ~11 units tall
+   so nothing is lost), which took the entrance view from **1.96M → 615K
+   triangles**. A view-box cull (camera yaw is fixed, so a box is exact enough)
+   removes what's behind/far from the camera — worth ~18% more mid-field, but
+   note it can't help much AT the field centre because the whole disaster area
+   fits on screen. Life-size displays, carried animals and UI icons keep the
+   detailed geometry. Still owed: a real device test.
+3. **Mobile pass**: touch works; needs a real-device perf check (instancing helped;
    DPR capped 1.5). Consider draw-distance culling of far habitat boards.
 3. **More world charm**: per-habitat props inside pens (iceberg, log, termite mound),
    day/night tint, more prop variety in the field.

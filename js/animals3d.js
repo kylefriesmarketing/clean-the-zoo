@@ -21,12 +21,16 @@ function collector() {
   };
   return { parts, add };
 }
-const S  = (r) => new THREE.SphereGeometry(r, 10, 8);
+// LOD: the field collectibles are ~11 world units tall (a few screen pixels), so
+// they get a low-segment build — same silhouette, ~4× fewer triangles. Life-size
+// displays, carried animals and the UI icons use the detailed build.
+let LO = false;
+const S  = (r) => new THREE.SphereGeometry(r, LO ? 5 : 10, LO ? 4 : 8);
 const B  = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-const CY = (r1, r2, h) => new THREE.CylinderGeometry(r1, r2, h, 8);
-const CO = (r, h) => new THREE.ConeGeometry(r, h, 8);
-const CA = (r, l) => new THREE.CapsuleGeometry(r, l, 4, 8);
-const TO = (r, t, arc) => new THREE.TorusGeometry(r, t, 8, 12, arc);
+const CY = (r1, r2, h) => new THREE.CylinderGeometry(r1, r2, h, LO ? 5 : 8);
+const CO = (r, h) => new THREE.ConeGeometry(r, h, LO ? 5 : 8);
+const CA = (r, l) => new THREE.CapsuleGeometry(r, l, LO ? 2 : 4, LO ? 5 : 8);
+const TO = (r, t, arc) => new THREE.TorusGeometry(r, t, LO ? 5 : 8, LO ? 7 : 12, arc);
 
 function bake(parts, h, norm) {
   // merge every part into one non-indexed vertex-colored geometry
@@ -624,14 +628,17 @@ const PLANS = {
 };
 
 const cache = {};
-export function animalGeometry(key) {
-  if (!cache[key]) {
+export function animalGeometry(key, low) {
+  const ck = low ? key + '|lo' : key;
+  if (!cache[ck]) {
     const spec = SPECS[key];
+    LO = !!low;
     const a = collector();
     (PLANS[spec.p] || quad)(a, spec.c, spec.o || {});
-    cache[key] = bake(a.parts, spec.h, spec.n);
+    cache[ck] = bake(a.parts, spec.h, spec.n);
+    LO = false;
   }
-  return cache[key];
+  return cache[ck];
 }
 export function animalHeight(key) { return SPECS[key].h; }
 // tiny collectible scale: bigger species get slightly bigger minis, all toy-sized
