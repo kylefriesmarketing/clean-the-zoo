@@ -25,6 +25,7 @@ let miniMeshes = [], bigMeshes = [], shadowMesh = null, playerShadow = null;
 let carriedMeshes = [], carriedRing = null;
 let whistleRing = null, pickupRing = null;
 let tutCone = null, tutRing = null, tutOrbit = null;
+let wpRing = null, wpBeam = null, wpArrow = null;
 let penSlabs = [];       // per pen: { mesh, base:Color }
 let signCtxs = [];       // per pen: { canvas, ctx, tex }
 const flashes = [];      // { idx, t }
@@ -596,6 +597,21 @@ function buildFxMeshes() {
     new THREE.MeshBasicMaterial({ color: 0xffd75e, transparent: true, opacity: 0.9 }));
   tutOrbit.visible = false;
   scene.add(tutOrbit);
+  // carry waypoint: where the SELECTED animal in your hands belongs
+  wpRing = new THREE.Mesh(new THREE.RingGeometry(0.74, 1, 44),
+    new THREE.MeshBasicMaterial({ color: 0x6fe8ff, transparent: true, opacity: 0.55,
+      side: THREE.DoubleSide, depthWrite: false }));
+  wpRing.rotation.x = -Math.PI / 2; wpRing.position.y = 3.2; wpRing.visible = false;
+  scene.add(wpRing);
+  wpBeam = new THREE.Mesh(new THREE.CylinderGeometry(10, 16, 240, 14, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x6fe8ff, transparent: true, opacity: 0.16,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  wpBeam.visible = false;
+  scene.add(wpBeam);
+  wpArrow = new THREE.Mesh(new THREE.ConeGeometry(11, 30, 12),
+    new THREE.MeshBasicMaterial({ color: 0x6fe8ff, transparent: true, opacity: 0.95 }));
+  wpArrow.visible = false;
+  scene.add(wpArrow);
   // transformation light-beam pool
   beams = [];
   const beamGeo = new THREE.CylinderGeometry(9, 15, 130, 12, 1, true);
@@ -858,6 +874,27 @@ export function frame(io) {
     pickupRing.position.set(nearSpawn.x, 1.1, nearSpawn.y);
     pickupRing.material.opacity = 0.55 + 0.35 * Math.sin(simT * 6);
   }
+
+  // carry waypoint — the pen the selected animal belongs in
+  const wp = io.waypoint;
+  wpRing.visible = wpBeam.visible = !!wp;
+  if (wp) {
+    const inside = Math.abs(P.x - wp.x) < wp.w / 2 + 10 && Math.abs(P.y - wp.y) < wp.h / 2 + 10;
+    wpRing.position.set(wp.x, 3.2, wp.y);
+    wpRing.scale.set(wp.w * 0.52, wp.h * 0.52, 1);
+    wpRing.material.opacity = (inside ? 0.75 : 0.45) + 0.18 * Math.sin(simT * 4);
+    wpBeam.position.set(wp.x, 120, wp.y);
+    wpBeam.material.opacity = 0.10 + 0.05 * Math.sin(simT * 4);
+    // ground chevron beside the player, pointing the way (hidden once you arrive)
+    const dx = wp.x - P.x, dy = wp.y - P.y, d = Math.hypot(dx, dy);
+    if (d > 120) {
+      const a = Math.atan2(dx, dy);
+      // floats ahead of the keeper at head height so it reads over the toy spill
+      wpArrow.position.set(P.x + Math.sin(a) * 62, 56 + Math.sin(simT * 3) * 4, P.y + Math.cos(a) * 62);
+      wpArrow.rotation.set(Math.PI / 2, a, 0, 'YXZ');
+      wpArrow.visible = true;
+    } else wpArrow.visible = false;
+  } else wpArrow.visible = false;
 
   // tutorial guides
   const t = tutTarget;

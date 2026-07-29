@@ -86,11 +86,16 @@ lib/three.module.js   vendored Three r160 (self-contained for GitHub Pages)
 
 ## 5. Verification playbook (how we KNOW it works)
 
+⚠️ `__ctz.sweep(n)` drains whatever is already in hand before it starts — without
+that, a full carry at cap 1 makes the first pickup fail and the sweep silently
+stops at 0 (looked like a completion bug; it was the harness).
+
 `window.__ctz` in the console (all real code paths, no shortcuts):
 - `.state()` — placed/points/upgrades/habs/errors summary
 - `.tp(x,y)` `.pickNearest()` `.place()` — drive the loop
 - `.sweep(n)` — teleport→pickup→teleport→place n animals through real functions
 - `.buy(key)` `.give(n)` — economy; `.save()` `.hardReset()` `.enter()` (title button)
+- `.meta()` — the live badges/missions state (lifetime, speciesEver, badges…)
 - `.shot(w,h)` — offscreen screenshot (see traps §7)
 - `window.__ctzErrors` — captured console/window errors; **must stay 0**
 
@@ -173,9 +178,16 @@ if ever wanted, is commit `9b54741`.
 
 ## 9. Where we left off / what's next (in rough priority)
 
-1. **Retention layer** (brief §9): 3 rotating daily missions ("return 30 aquatic
-   animals"), badges (first species / first habitat / all habitats / full zoo / speed),
-   a badges panel. All localStorage; economy hooks already exist (stats live in G).
+1. ~~Retention layer~~ **DONE** — `js/meta.js`: 12 lifetime badges + 3 daily
+   missions (deterministic from the calendar date, so everyone shares the day's
+   set), own storage key `ctz-meta-v1`, 🏅 Awards panel (B key). Hooks live in
+   `placeById` / the wrong-place branch / zoo completion. ⚠️ **every hook mutates
+   META even when it returns no events** — meta is therefore saved on EVERY call
+   (throttled 2s + on unload/visibility). An earlier version only saved when a
+   badge fired and silently lost the last species completion on reload.
+   Plus **carry waypoints**: the selected animal's pen gets a cyan ring + light
+   column, a floating chevron points the way, and the minimap draws a dashed
+   line to it (suppressed while the tutorial owns guidance, `G.tut < 3`).
 2. **Mobile pass**: touch works; needs a real-device perf check (instancing helped;
    DPR capped 1.5). Consider draw-distance culling of far habitat boards.
 3. **More world charm**: per-habitat props inside pens (iceberg, log, termite mound),

@@ -10,6 +10,8 @@ import { WORLD, FIELD, SPAWN_POINT, HABITATS, SPECIES, EMOJI_FALLBACK,
          UPGRADES, POINTS, PLAYER, REACH, WRANGLER_PAD, SAVE_KEY } from './data.js';
 import { sfx, setMuted, isMuted, unlock, ambience } from './audio.js';
 import * as r3d from './render3d.js';
+import { BADGES, missionsFor, loadMeta, saveMeta, onPlaced, onWrong, onZooClean,
+         checkBadges, META_KEY } from './meta.js';
 
 // --- error capture for verification ----------------------------------------
 window.__ctzErrors = [];
@@ -142,6 +144,31 @@ const G = {
   props: [], deco: [],
   wranglerCd: 0,
 };
+
+// lifetime meta (badges + daily missions) — its own storage key
+let META = loadMeta();
+const metaCtx = () => ({ G, SP, HAB_KEYS, HABITATS });
+// ⚠️ every hook MUTATES META (lifetime, streak, speciesEver…), not just the
+// ones that fire an event — so meta must be persisted on every call, not only
+// when something was earned. Throttled so 1,500 placements don't thrash storage.
+let metaDirty = false, metaSaveT = 0;
+function metaEvents(evs) {
+  for (const e of evs) {
+    if (e.type === 'badge') {
+      msg(`${e.badge.icon} Badge earned — ${e.badge.name}!`, 'gold');
+      sfx.species();
+    } else if (e.type === 'mission') {
+      award(e.mission.reward);
+      msg(`${e.mission.icon} Daily mission complete: ${e.mission.text} (+${e.mission.reward}⭐)`, 'gold');
+      sfx.fanfare();
+    }
+  }
+  if (evs.length) { flushMeta(); ui.awardsDot(); return; }
+  metaDirty = true;
+  const now = performance.now();
+  if (now - metaSaveT > 2000) flushMeta();
+}
+function flushMeta() { saveMeta(META); metaDirty = false; metaSaveT = performance.now(); }
 
 const carryCap = () => UPGRADES.carry.tiers[G.upg.carry];
 const whistleR = () => UPGRADES.whistle.tiers[G.upg.whistle];
@@ -279,14 +306,20 @@ function placeById(id, silent) {
       sfx.fanfare();
       burst(px, py, '#ffd75e', 40);
     }
+    const speciesCompleted = G.placedBySp[s.sp] === sp.qty;
+    const habitatCompleted = G.placedByHab[hab.key] === hab.total;
     if (G.placedTotal === G.spawns.length && !G.complete) {
       G.complete = true;
       award(POINTS.zoo);
       if (G.best === null || G.elapsed < G.best) G.best = Math.round(G.elapsed);
       sfx.finale();
+      metaEvents(onZooClean(META, metaCtx(), G.elapsed));
       saveGame();
       setTimeout(showEnd, 1200);
     }
+    // retention layer: lifetime stats, badges, daily missions
+    metaEvents(onPlaced(META, metaCtx(), {
+      habKey: hab.key, speciesCompleted, habitatCompleted, speciesKey: sp.key }));
     ui.zoo(); ui.carry();
   }
   return true;
@@ -369,6 +402,7 @@ function tryPlaceSelected(auto) {
   }
   if (!auto) {
     // wrong section — soft rejection, never delete (brief §7)
+    onWrong(META); saveMeta(META);
     const correctPen = penOf[s.sp];
     if (correctPen.hab === pen.hab)
       msg(`Almost! That's the ${pen.sp.name} section — look for the ${sp.name} pen nearby.`, 'bad');
@@ -441,7 +475,8 @@ window.addEventListener('keydown', e => {
   if (k === 'q') dropSelected();
   if (k === 'u') togglePanel('ov-upg');
   if (k === 'g') togglePanel('ov-guide');
-  if (k === 'escape') { hide('ov-upg'); hide('ov-guide'); }
+  if (k === 'b') togglePanel('ov-awards');
+  if (k === 'escape') { hide('ov-upg'); hide('ov-guide'); hide('ov-awards'); }
   if (k >= '1' && k <= '5') { const i = +k - 1; if (i < G.carried.length) { G.sel = i; sfx.select(); ui.carry(); } }
   if (k === 'tab') { cycleCarry(1); e.preventDefault(); }
 });
@@ -628,6 +663,15 @@ function tutorialTarget() {
   const pen = penOf[G.tutTargetSp.idx];
   return { x: pen.x + pen.w / 2, y: pen.y + pen.h / 2 };
 }
+function carryWaypoint() {
+  // where does the SELECTED carried animal belong? (tutorial owns the guidance
+  // until step 3, so we stay out of its way)
+  if (G.tut < 3 || !G.carried.length) return null;
+  const id = G.carried[G.sel];
+  if (id === undefined) return null;
+  const pen = penOf[G.spawns[id].sp];
+  return { x: pen.x + pen.w / 2, y: pen.y + pen.h / 2, w: pen.w, h: pen.h };
+}
 function view(dt) {
   const wr = whistleR();
   const nearP = nearestFieldSpawn(G.player.x, G.player.y, REACH);
@@ -635,6 +679,7 @@ function view(dt) {
   ui.tip(hover);
   r3d.frame({
     G, simT, dt, nearSpawn: nearP, tutTarget: tutorialTarget(),
+    waypoint: carryWaypoint(),
     whistleRadius: wr, showWhistle: wr > 0 && G.carried.length < carryCap(),
     carriedPos: G.carriedPos || [], moving: G.player.moving, moveAngle: G.player.moveAngle,
   });
@@ -674,6 +719,17 @@ function drawMinimap() {
     c.strokeRect(r.x * k - 2, r.y * k - 2, r.w * k + 4, r.h * k + 4);
     c.globalAlpha = 1;
   }
+  // carry waypoint: dashed line from you to the target pen + a pulsing marker
+  const wp = carryWaypoint();
+  if (wp) {
+    c.save();
+    c.strokeStyle = 'rgba(111,232,255,.85)'; c.lineWidth = 2; c.setLineDash([5, 4]);
+    c.beginPath(); c.moveTo(G.player.x * k, G.player.y * k); c.lineTo(wp.x * k, wp.y * k); c.stroke();
+    c.setLineDash([]);
+    c.strokeStyle = '#6fe8ff'; c.lineWidth = 2.5;
+    c.beginPath(); c.arc(wp.x * k, wp.y * k, 5 + Math.sin(simT * 4) * 1.8, 0, Math.PI * 2); c.stroke();
+    c.restore();
+  }
   // player
   c.fillStyle = '#ffffff';
   c.beginPath(); c.arc(G.player.x * k, G.player.y * k, 5, 0, Math.PI * 2); c.fill();
@@ -687,11 +743,12 @@ function hide(id) { document.getElementById(id).style.display = 'none'; }
 function togglePanel(id) {
   const el = document.getElementById(id);
   const open = el.style.display === 'flex';
-  hide('ov-upg'); hide('ov-guide');
+  hide('ov-upg'); hide('ov-guide'); hide('ov-awards');
   if (!open) {
     show(id);
     if (id === 'ov-upg') { ui.upgrades(); if (G.tut === 3) { G.tut = 4; ui.tut(); msg('The rest of the zoo needs you! 🦁', 'good'); saveGame(); } }
     if (id === 'ov-guide') ui.guide();
+    if (id === 'ov-awards') ui.awards();
   }
   sfx.click();
 }
@@ -801,6 +858,49 @@ const ui = {
       list.appendChild(row);
     }
   },
+  awardsDot() {
+    const ms = missionsFor(META.day);
+    const any = ms.some((m, i) => !META.claimed[i] && META.prog[i] >= m.goal);
+    const dot = document.getElementById('awd-dot');
+    if (dot) dot.style.display = any ? 'inline' : 'none';
+  },
+  awards() {
+    const ms = missionsFor(META.day);
+    const list = document.getElementById('missions');
+    list.innerHTML = '<div style="font-weight:700;color:var(--gold);font-size:14px">📋 Today\'s Missions</div>';
+    ms.forEach((m, i) => {
+      const p = Math.min(META.prog[i], m.goal), done = META.claimed[i] || p >= m.goal;
+      const row = document.createElement('div');
+      row.className = 'mrow' + (done ? ' done' : '');
+      row.innerHTML = `
+        <div class="ic">${m.icon}</div>
+        <div class="mid">
+          <div class="mt">${m.text}${done ? ' ✓' : ''}</div>
+          <div class="mbar"><div style="width:${p / m.goal * 100}%"></div></div>
+        </div>
+        <div class="rw">${done ? 'CLAIMED' : `⭐ ${m.reward}`}</div>`;
+      list.appendChild(row);
+    });
+    const grid = document.getElementById('badge-grid');
+    grid.innerHTML = '';
+    for (const b of BADGES) {
+      const got = !!META.badges[b.id];
+      const d = document.createElement('div');
+      d.className = 'badge' + (got ? ' got' : '');
+      d.innerHTML = `<div class="bi">${b.icon}</div><div class="bn">${b.name}</div>` +
+        `<div class="bd">${b.desc}</div>`;
+      grid.appendChild(d);
+    }
+    const got = BADGES.filter(b => META.badges[b.id]).length;
+    document.getElementById('meta-stats').innerHTML = `
+      <div>Badges earned</div><div><b>${got} / ${BADGES.length}</b></div>
+      <div>Animals returned (lifetime)</div><div><b>${META.lifetime.toLocaleString()}</b></div>
+      <div>Species completed</div><div><b>${Object.keys(META.speciesEver || {}).length} / 120</b></div>
+      <div>Best streak</div><div><b>${META.bestStreak}</b></div>
+      <div>Zoos cleaned</div><div><b>${META.zooCleans}</b></div>
+      <div>Best time</div><div><b>${META.bestTime !== null ? fmtTime(META.bestTime) : '—'}</b></div>`;
+    this.awardsDot();
+  },
   guide() {
     const grid = document.getElementById('guide-grid');
     grid.innerHTML = '';
@@ -860,6 +960,8 @@ function newZoo() {
 // --- buttons -----------------------------------------------------------------
 document.getElementById('btn-upg').addEventListener('click', () => togglePanel('ov-upg'));
 document.getElementById('btn-guide').addEventListener('click', () => togglePanel('ov-guide'));
+document.getElementById('btn-awards').addEventListener('click', () => togglePanel('ov-awards'));
+document.getElementById('btn-awards-close').addEventListener('click', () => hide('ov-awards'));
 document.getElementById('btn-upg-close').addEventListener('click', () => hide('ov-upg'));
 document.getElementById('btn-guide-close').addEventListener('click', () => hide('ov-guide'));
 document.getElementById('btn-newzoo').addEventListener('click', newZoo);
@@ -874,9 +976,10 @@ document.getElementById('btn-parts').addEventListener('click', e => {
   saveGame();
 });
 document.getElementById('btn-reset').addEventListener('click', () => {
-  if (confirm('Wipe your save (points, upgrades, progress) and start over?')) {
+  if (confirm('Wipe your save (points, upgrades, progress, badges) and start over?')) {
     resetting = true;                    // or beforeunload's autosave writes it right back
     localStorage.removeItem(SAVE_KEY);
+    localStorage.removeItem(META_KEY);
     location.reload();
   }
 });
@@ -900,9 +1003,11 @@ setInterval(() => {
 }, 1000);
 
 // autosave
-setInterval(saveGame, 8000);
-window.addEventListener('beforeunload', saveGame);
-document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(); });
+setInterval(() => { saveGame(); if (metaDirty) flushMeta(); }, 8000);
+window.addEventListener('beforeunload', () => { saveGame(); if (metaDirty) flushMeta(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { saveGame(); if (metaDirty) flushMeta(); }
+});
 
 // --- debug / test API --------------------------------------------------------
 window.__ctz = {
@@ -921,6 +1026,13 @@ window.__ctz = {
   sweep(n = 50) {
     // full loop through the REAL code paths: teleport → pickup → teleport → place
     let done = 0;
+    // drain whatever is already in hand first — otherwise a full carry (cap 1)
+    // makes the very first pickup fail and the sweep silently stops at 0
+    while (G.carried.length) {
+      const pen0 = penOf[G.spawns[G.carried[0]].sp];
+      this.tp(pen0.x + pen0.w / 2, pen0.y + pen0.h / 2);
+      if (!tryPlaceSelected(false)) break;
+    }
     for (const s of G.spawns) {
       if (done >= n) break;
       if (s.st !== 0) continue;
@@ -936,8 +1048,10 @@ window.__ctz = {
   },
   give(n) { award(n); },
   buy: buyUpgrade,
-  save: saveGame, load: loadGame,
-  hardReset() { resetting = true; localStorage.removeItem(SAVE_KEY); location.reload(); },
+  save() { saveGame(); flushMeta(); },
+  load: loadGame,
+  hardReset() { resetting = true; localStorage.removeItem(SAVE_KEY); localStorage.removeItem(META_KEY); location.reload(); },
+  meta: () => META,
   enter() { const b = document.getElementById('btn-enter'); if (b) b.click(); },
   msg,
   shot(w = 1600, h = 900) {
@@ -962,7 +1076,8 @@ function boot() {
   setupTouch();
   document.getElementById('btn-mute').textContent = G.settings.mute ? '🔇 Sound: Off' : '🔊 Sound: On';
   document.getElementById('btn-parts').textContent = G.settings.particles ? '✨ Particles: On' : '✨ Particles: Off';
-  ui.zoo(); ui.points(); ui.carry(); ui.tut();
+  ui.zoo(); ui.points(); ui.carry(); ui.tut(); ui.awardsDot();
+  metaEvents(checkBadges(META, metaCtx()));   // catch badges earned by restored progress
   show('ov-title');
   document.getElementById('btn-enter').addEventListener('click', () => {
     hide('ov-title');
