@@ -59,12 +59,12 @@ export function init(canvas) {
   renderer.setPixelRatio(DPR);
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x9fd4ec);
-  scene.fog = new THREE.Fog(0x9fd4ec, 1000, 2800);
+  scene.fog = new THREE.Fog(0x9fd4ec, 1200, 3200);   // less distance wash
   camera = new THREE.PerspectiveCamera(46, 16 / 9, 10, 4200);
 
-  const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x6a7a52, 1.0);
+  const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x6a7a52, 1.05);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff2d8, 1.35);
+  const sun = new THREE.DirectionalLight(0xfff2d8, 1.5);
   sun.position.set(-600, 900, -400);
   scene.add(sun);
 
@@ -191,6 +191,55 @@ export function buildWorld(cfg) {
     glassIM.setColorAt(i, _c.set(INDOOR[w.hab]));
   });
   worldGroup.add(woodIM, glassIM);
+
+  // post-and-rail dressing on the wooden fences
+  let postN = 0;
+  for (const w of woodWalls) postN += Math.max(2, Math.floor(Math.max(w.w, w.h) / 46));
+  const fencePostIM = new THREE.InstancedMesh(unitBox,
+    new THREE.MeshLambertMaterial({ color: 0x5c4226 }), postN);
+  let pfi = 0;
+  for (const w of woodWalls) {
+    const horiz = w.w >= w.h;
+    const n = Math.max(2, Math.floor(Math.max(w.w, w.h) / 46));
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1 || 1);
+      _p.set(horiz ? w.x + 4 + t * (w.w - 8) : w.x + w.w / 2, 15,
+             horiz ? w.y + w.h / 2 : w.y + 4 + t * (w.h - 8));
+      _s.set(7, 30, 7);
+      _m.compose(_p, _qIdent, _s);
+      fencePostIM.setMatrixAt(pfi++, _m);
+    }
+  }
+  fencePostIM.count = pfi;
+  const railIM = new THREE.InstancedMesh(unitBox,
+    new THREE.MeshLambertMaterial({ color: 0x8a6038 }), woodWalls.length);
+  woodWalls.forEach((w, i) => {
+    _p.set(w.x + w.w / 2, 25.5, w.y + w.h / 2);
+    _s.set(Math.max(w.w, 5) + 4, 4, Math.max(w.h, 5) + 4);
+    _m.compose(_p, _qIdent, _s);
+    railIM.setMatrixAt(i, _m);
+  });
+  worldGroup.add(fencePostIM, railIM);
+
+  // wildflowers scattered on the lawn (outside field & habitats)
+  const flCols = [0xffffff, 0xf0d02a, 0xe88aa8, 0xc4a8ff];
+  const lawnIM = new THREE.InstancedMesh(new THREE.SphereGeometry(2.6, 8, 6),
+    new THREE.MeshLambertMaterial(), 240);
+  let lfi = 0;
+  for (let t = 0; t < 1000 && lfi < 240; t++) {
+    const x = Math.random() * cfg.WORLD.w, z = Math.random() * cfg.WORLD.h;
+    const dx = x - cfg.FIELD.x, dz = z - cfg.FIELD.y;
+    if (dx * dx + dz * dz < (cfg.FIELD.r + 60) ** 2) continue;
+    if (HAB_KEYS.some(k => { const r = HABITATS[k].rect;
+      return x > r.x - 30 && x < r.x + r.w + 30 && z > r.y - 30 && z < r.y + r.h + 30; })) continue;
+    _p.set(x, 1.6, z); _s.set(1, 0.55, 1);
+    _m.compose(_p, _qIdent, _s);
+    lawnIM.setMatrixAt(lfi, _m);
+    lawnIM.setColorAt(lfi, _c.set(flCols[lfi % 4]));
+    lfi++;
+  }
+  lawnIM.count = lfi;
+  worldGroup.add(lawnIM);
 
   // pens — instanced frames/slabs/posts (unique-texture sign boards stay individual)
   signCtxs = [];
@@ -322,6 +371,16 @@ function buildPenDressing(unitBox) {
   const hayIM = new THREE.InstancedMesh(unitBox, new THREE.MeshLambertMaterial({ color: 0xd9b45e }), hPens.length);
   hPens.forEach((p, i) => put(hayIM, i, p.x + p.w - 22, 5, p.y + p.h - 26, 18, 10, 12));
   worldGroup.add(hayIM);
+  // lily pads floating on the pond
+  const pondPens = PENS.filter(p => p.hab.key === 'pond');
+  const lilyIM = new THREE.InstancedMesh(new THREE.CylinderGeometry(7, 7, 0.8, 12),
+    new THREE.MeshLambertMaterial({ color: 0x4a8a3a }), pondPens.length * 3);
+  pondPens.forEach((p, i) => {
+    for (let k = 0; k < 3; k++)
+      put(lilyIM, i * 3 + k, p.x + 18 + Math.random() * (p.w - 36), 4.8,
+          p.y + 14 + Math.random() * (p.h - 28), 1, 1, 1);
+  });
+  worldGroup.add(lilyIM);
 }
 
 // per-seed scatter: props & deco (called again by newZoo with the fresh arrays)
@@ -338,7 +397,28 @@ export function rebuildDynamic(props, deco) {
   const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2e });
   for (const pr of CFG.props) {
     let m;
-    if (pr.kind === 'crate') {
+    if (pr.kind === 'chest') {
+      // the tipped-open toy chest at the heart of the disaster
+      m = new THREE.Group();
+      const wood2 = new THREE.MeshLambertMaterial({ color: 0x9a6a3a });
+      const wood3 = new THREE.MeshLambertMaterial({ color: 0x7a5228 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(92, 36, 60), wood2); base.position.y = 18;
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(97, 6, 65), wood3); trim.position.y = 34;
+      const inner = new THREE.Mesh(new THREE.BoxGeometry(82, 5, 50),
+        new THREE.MeshLambertMaterial({ color: 0x3a2c1e })); inner.position.y = 35;
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(92, 8, 60), wood3);
+      lid.position.set(0, 42, -46); lid.rotation.x = -2.25;    // flung open backward
+      m.add(base, trim, inner, lid);
+      const blockCols = [0xe05a4a, 0x4a90e0, 0xf0c04a, 0x5ac06a];
+      for (let i = 0; i < 4; i++) {                            // spilled toy blocks
+        const b = new THREE.Mesh(new THREE.BoxGeometry(12, 12, 12),
+          new THREE.MeshLambertMaterial({ color: blockCols[i] }));
+        b.position.set(-32 + i * 21, 6, 42 + (i % 2) * 15);
+        b.rotation.y = i * 0.7;
+        m.add(b);
+      }
+      m.position.set(pr.x, 0, pr.y); m.rotation.y = pr.rot;
+    } else if (pr.kind === 'crate') {
       m = new THREE.Mesh(new THREE.BoxGeometry(pr.r * 1.8, pr.r * 1.6, pr.r * 1.8), woodMat);
       m.position.set(pr.x, pr.r * 0.8, pr.y); m.rotation.y = pr.rot;
     } else if (pr.kind === 'rock') {
@@ -433,6 +513,7 @@ export function speciesAssets(SP) {
     bm.frustumCulled = false; bm.count = 0;
     scene.add(bm); bigMeshes.push(bm);
   }
+  buildIcons(SP);
   // one shared blob-shadow pool for all life-size animals
   shadowMesh = new THREE.InstancedMesh(
     new THREE.CircleGeometry(1, 24),
@@ -473,6 +554,20 @@ function buildPlayer() {
   const f1 = new THREE.Mesh(footG, dark); f1.position.set(-5.5, 1.8, 1);
   const f2 = new THREE.Mesh(footG, dark); f2.position.set(5.5, 1.8, 1);
   playerGroup.add(body, head, brim, dome, e1, e2, f1, f2);
+  for (const s of [-1, 1]) {                  // arms + hands
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(3.2, 11, 4, 8), green);
+    arm.position.set(s * 13, 21, 1); arm.rotation.z = s * 0.4;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(3.6, 10, 8), skin);
+    hand.position.set(s * 15.8, 13, 2.2);
+    playerGroup.add(arm, hand);
+  }
+  for (const s of [-1, 1]) {   // arms + hands
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(3.2, 11, 4, 8), green);
+    arm.position.set(s * 12.5, 21, 1); arm.rotation.z = s * 0.35;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(3.4, 10, 8), skin);
+    hand.position.set(s * 15.2, 13, 2);
+    playerGroup.add(arm, hand);
+  }
   scene.add(playerGroup);
   playerShadow = new THREE.Mesh(new THREE.CircleGeometry(14, 24),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
@@ -522,21 +617,66 @@ export function beam(x, y) {
 }
 
 // ---------------------------------------------------------------------------
+// SPECIES ICONS — offscreen 3/4-view renders of the actual figurines, used on
+// pen signs and by the DOM UI (carry slots, guide). Built once at boot.
+const ICONS = {}, iconImgs = {};
+export function getIcon(key) { return ICONS[key]; }
+function buildIcons(SP) {
+  const r2 = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  r2.setSize(96, 96, false);
+  const sc = new THREE.Scene();
+  sc.add(new THREE.HemisphereLight(0xffffff, 0x9a9a8a, 1.15));
+  const dl = new THREE.DirectionalLight(0xfff2d8, 1.4);
+  dl.position.set(-1.5, 2.5, 2.5);
+  sc.add(dl);
+  const cam2 = new THREE.PerspectiveCamera(32, 1, 1, 1200);
+  for (const sp of SP) {
+    const geo = animalGeometry(sp.key);
+    const m = new THREE.Mesh(geo, ANIMAL_MAT);
+    m.rotation.y = -0.65;                         // 3/4 view
+    sc.add(m);
+    geo.computeBoundingSphere();
+    const bs = geo.boundingSphere, d = bs.radius * 2.5;
+    cam2.position.set(d * 0.35, bs.center.y + d * 0.42, d * 0.85);
+    cam2.lookAt(0, bs.center.y, 0);
+    r2.render(sc, cam2);
+    ICONS[sp.key] = r2.domElement.toDataURL();    // same-task read = safe
+    sc.remove(m);
+    const img = new Image();                      // decoded copy for sign canvases
+    img.onload = () => {
+      const pi = penIdxOf(sp.idx);
+      if (signCounts[pi]) updateSign(sp.idx, signCounts[pi].count, signCounts[pi].qty);
+    };
+    img.src = ICONS[sp.key];
+    iconImgs[sp.key] = img;
+  }
+  r2.dispose();
+}
+
+// ---------------------------------------------------------------------------
 // SIGNS
+const signCounts = [];
 export function updateSign(spIdx, count, qty) {
-  const s = signCtxs[penIdxOf(spIdx)];
+  const pi = penIdxOf(spIdx);
+  const s = signCtxs[pi];
   if (!s) return;
+  signCounts[pi] = { count, qty };
   const c = s.ctx, pen = s.pen;
   c.clearRect(0, 0, 256, 64);
   c.fillStyle = 'rgba(18,24,18,.88)'; rr(c, 2, 2, 252, 60, 14); c.fill();
   const done = count >= qty;
   c.strokeStyle = done ? '#7fe08a' : pen.hab.penEdge; c.lineWidth = 4;
   rr(c, 2, 2, 252, 60, 14); c.stroke();
-  c.fillStyle = pen.sp.tint;
-  c.beginPath(); c.arc(22, 32, 9, 0, Math.PI * 2); c.fill();
+  // portrait of the actual figurine (tint dot until the icon decodes)
+  const img = iconImgs[pen.sp.key];
+  if (img && img.complete && img.naturalWidth) c.drawImage(img, 4, 6, 52, 52);
+  else {
+    c.fillStyle = pen.sp.tint;
+    c.beginPath(); c.arc(28, 32, 11, 0, Math.PI * 2); c.fill();
+  }
   c.textBaseline = 'middle'; c.fillStyle = '#fff'; c.textAlign = 'left';
-  const nm = fitText(c, pen.sp.name, done ? 108 : 132, 24, true);  // ✓ variant is wider
-  c.fillText(nm, 38, 32);
+  const nm = fitText(c, pen.sp.name, done ? 96 : 118, 24, true);  // ✓ variant is wider
+  c.fillText(nm, 58, 32);
   c.textAlign = 'right';
   c.font = '700 26px "Segoe UI", sans-serif';
   c.fillStyle = done ? '#7fe08a' : '#ffd75e';

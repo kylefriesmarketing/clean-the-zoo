@@ -156,6 +156,9 @@ function genWorld() {
   const rng = mulberry32(G.seed);
   // props first (fixed rng order = deterministic spawn ids)
   G.props = [];
+  // the tipped-open toy chest — source of the disaster; a real prop, so it
+  // collides and spawns avoid it (fixed position, consumes no rng)
+  G.props.push({ kind: 'chest', x: FIELD.x, y: FIELD.y - 30, r: 52, rot: 0.35 });
   const kinds = ['crate', 'rock', 'bench', 'planter', 'sign'];
   for (let i = 0; i < 30; i++) {
     const a = rng() * Math.PI * 2, d = Math.sqrt(rng()) * (FIELD.r - 110);
@@ -732,7 +735,9 @@ const ui = {
       d.className = 'slot' + (i === G.sel && i < G.carried.length ? ' sel' : '');
       if (i < G.carried.length) {
         const sp = SP[G.spawns[G.carried[i]].sp];
-        d.innerHTML = `<div class="ring" style="border-color:${sp.tint}"></div>${sp.emoji}`;
+        const ic = r3d.getIcon(sp.key);
+        d.innerHTML = `<div class="ring" style="border-color:${sp.tint}"></div>` +
+          (ic ? `<img src="${ic}" alt="${sp.name}">` : sp.emoji);
         d.style.pointerEvents = 'auto';
         d.addEventListener('pointerdown', () => { G.sel = i; sfx.select(); ui.carry(); });
       }
@@ -808,7 +813,9 @@ const ui = {
       for (const s of h.species) {
         const d = document.createElement('div');
         const done = G.placedBySp[s.idx] >= s.qty;
-        d.innerHTML = `${s.emoji} ${s.name} <span style="opacity:.7;float:right">${G.placedBySp[s.idx]}/${s.qty}${done ? ' ✅' : ''}</span>`;
+        const ic = r3d.getIcon(s.key);
+        d.innerHTML = `${ic ? `<img class="gicon" src="${ic}" alt="">` : s.emoji} ${s.name}` +
+          ` <span style="opacity:.7;float:right">${G.placedBySp[s.idx]}/${s.qty}${done ? ' ✅' : ''}</span>`;
         grid.appendChild(d);
       }
     }

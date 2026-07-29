@@ -80,7 +80,8 @@ function quad(a, C, o = {}) {
   for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]])
     a.add(CY(lr, lr * 0.9, lh), C[0], sx * br * 0.62, lh / 2, sz * bl * 0.42);
   if (o.neck > 0.12) a.add(CY(hr * 0.55, hr * 0.75, o.neck + br), C[0], 0, (by + hy) / 2, hz * 0.72, 0.5, 0, 0);
-  a.add(S(hr), C[0], 0, hy, hz);
+  const hc = o.headC ?? C[0];
+  a.add(S(hr), hc, 0, hy, hz);
   if (o.snout !== 0) {
     const sn = o.snout ?? 0.5;
     a.add(S(hr * 0.55), o.snoutC ?? C[1], 0, hy - hr * 0.22, hz + hr * (0.55 + sn * 0.45), 0, 0, 0, 1, 0.8, 0.7 + sn);
@@ -91,11 +92,13 @@ function quad(a, C, o = {}) {
   // ears
   const ear = o.ear ?? 'point', es = o.es ?? 1;
   if (ear === 'point') for (const s of [-1, 1])
-    a.add(CO(hr * 0.32 * es, hr * 0.75 * es), o.earC ?? C[0], s * hr * 0.55, hy + hr * 0.82, hz - hr * 0.15, -0.25, 0, s * 0.28);
+    a.add(CO(hr * 0.32 * es, hr * 0.75 * es), o.earC ?? hc, s * hr * 0.55, hy + hr * 0.82, hz - hr * 0.15, -0.25, 0, s * 0.28);
   if (ear === 'round') for (const s of [-1, 1])
-    a.add(S(hr * 0.34 * es), o.earC ?? C[0], s * hr * 0.62, hy + hr * 0.80, hz - hr * 0.12);
+    a.add(S(hr * 0.34 * es), o.earC ?? hc, s * hr * 0.62, hy + hr * 0.80, hz - hr * 0.12);
   if (ear === 'long') for (const s of [-1, 1])
-    a.add(CA(hr * 0.20 * es, hr * 0.9 * es), o.earC ?? C[0], s * hr * 0.40, hy + hr * 1.15, hz - hr * 0.2, -0.2, 0, s * 0.15);
+    a.add(CA(hr * 0.20 * es, hr * 0.9 * es), o.earC ?? hc, s * hr * 0.40, hy + hr * 1.15, hz - hr * 0.2, -0.2, 0, s * 0.15);
+  if (ear === 'flap') for (const s of [-1, 1])
+    a.add(S(hr * 0.55 * es), o.earC ?? hc, s * hr * 0.95, hy + hr * 0.35, hz - hr * 0.25, 0, s * -0.4, 0, 0.18, 1, 0.8);
   // tail
   const tail = o.tail ?? 'thin';
   if (tail === 'thin') a.add(CY(br * 0.10, br * 0.05, br * 1.1), C[0], 0, by + br * 0.35, -bl * 0.62, 1.0, 0, 0);
@@ -131,6 +134,12 @@ function quad(a, C, o = {}) {
     a.add(S(br * 0.13), o.spotC ?? 0x4a3a28, px * br, by + py2 * br, pz * bl);
   if (o.crest) for (let i = 0; i < 4; i++)
     a.add(CO(br * 0.10, br * 0.30), o.crestC ?? C[2], 0, by + br * (0.95 - i * 0.02), bl * (0.3 - i * 0.22), -0.3, 0, 0);
+  if (o.wool) for (const [wx, wy2, wz] of [[0.55, 0.65, 0.2], [-0.55, 0.6, -0.15], [0.15, 0.9, -0.35],
+      [-0.2, 0.9, 0.3], [0.45, 0.7, -0.4], [-0.5, 0.75, 0.42]])
+    a.add(S(br * 0.42), C[0], wx * br, by + wy2 * br, wz * bl);
+  if (o.stripe) a.add(CA(br * 0.26, bl * 0.85), o.stripeC ?? C[1], 0, by + br * 0.80, -bl * 0.05, Math.PI / 2, 0, 0, 1, 0.4, 1);
+  if (o.mask) a.add(B(hr * 1.5, hr * 0.36, hr * 0.34), o.maskC ?? 0x2a2a2e, 0, hy + hr * 0.20, hz + hr * 0.62);
+  if (o.fringe) a.add(S(hr * 0.52), o.fringeC ?? C[1], 0, hy + hr * 0.60, hz + hr * 0.30, 0, 0, 0, 1.25, 0.5, 0.85);
   return 1;
 }
 
@@ -148,6 +157,7 @@ function bird(a, C, o = {}) {
   if (neck) a.add(CY(hr * 0.42, hr * 0.6, neck + br * 0.7), o.neckC ?? C[0], 0, (by + hy) / 2, hz * 0.7, 0.35, 0, 0);
   a.add(S(hr), o.headC ?? C[0], 0, hy, hz);
   a.add(CO(hr * 0.30, hr * (o.beak ?? 0.7)), o.beakC ?? 0xe8a03a, 0, hy - hr * 0.05, hz + hr * (0.9 + (o.beak ?? 0.7) * 0.4), 1.35, 0, 0);
+  if (o.beakTip) a.add(CO(hr * 0.17, hr * 0.32), o.beakTip, 0, hy - hr * 0.09, hz + hr * (0.9 + (o.beak ?? 0.7) * 0.82), 1.35, 0, 0);
   a.add(S(hr * 0.15), 0x201a18, -hr * 0.45, hy + hr * 0.25, hz + hr * 0.62);
   a.add(S(hr * 0.15), 0x201a18, hr * 0.45, hy + hr * 0.25, hz + hr * 0.62);
   if (o.fan) for (let i = -2; i <= 2; i++)   // tail fan
@@ -282,6 +292,8 @@ function butterflyPlan(a, C) {
     a.add(S(0.30), C[0], s * 0.30, 0.40, 0.10, 0.25, s * 0.5, s * 0.35, 1, 0.07, 0.8);   // forewings
     a.add(S(0.21), C[2] ?? C[0], s * 0.22, 0.36, -0.20, 0.2, s * 0.35, s * 0.3, 1, 0.06, 0.75); // hindwings
     a.add(CY(0.012, 0.012, 0.2), 0x2a2530, s * 0.05, 0.46, 0.32, 0.9, 0, s * 0.4);        // antennae
+    a.add(S(0.06), 0xffffff, s * 0.38, 0.445, 0.16, 0, 0, 0, 1, 0.35, 1);                 // wing dots
+    a.add(S(0.04), 0xffffff, s * 0.26, 0.42, -0.14, 0, 0, 0, 1, 0.35, 1);
   }
   return 1;
 }
@@ -522,7 +534,7 @@ export const SPECS = {
   lemur:      { p: PR, h: 26, c: [0x9a9aa8, 0xe8e8f0], o: { slim: 1, arms: 1.1, tailRings: 1, es: 1.1 } },
   sloth:      { p: PR, h: 28, c: [0xa8926a, 0xd0c4a0], o: { arms: 1.9, es: 0, ear: 'none', faceC: 0xd0c4a0 } },
   tapir:      { p: Q, h: 38, c: [0x55505a, 0xe8e4ea], o: { br: 0.25, hr: 0.28, snout: 0.9, snoutC: 0x55505a, ear: 'round', es: 0.8, belly: 1 } },
-  toucan:     { p: BD, h: 26, c: [0x2a2f38, 0xf0d54a, 0xffffff], o: { hr: 0.75, beak: 1.9, beakC: 0xf0903a, belly: 1 } },
+  toucan:     { p: BD, h: 26, c: [0x2a2f38, 0xf0d54a, 0xffffff], o: { hr: 0.75, beak: 1.9, beakC: 0xf0903a, beakTip: 0x2a2f38, belly: 1 } },
   macaw:      { p: BD, h: 28, c: [0xe03a3a, 0xf0d54a, 0x3d7bff], o: { fan: 1, fanC: 0x3d7bff, wingC: 0x3d7bff, beakC: 0x4a4a52 } },
   okapi:      { p: Q, h: 46, c: [0x6a4a3a, 0xe8e0d8, 0x2a2a2e], o: { neck: 0.2, ear: 'long', es: 0.9, belly: 1 } },
   anteater:   { p: Q, h: 32, c: [0xb0885a, 0x6a5238], o: { br: 0.22, hr: 0.2, snout: 1.9, snoutC: 0xb0885a, ear: 'round', es: 0.6, tail: 'bush', tailC: 0x6a5238 } },
@@ -531,7 +543,7 @@ export const SPECS = {
   lion:       { p: Q, h: 48, c: [0xe0a03a, 0xf0d0a0, 0x9a5f2a], o: { mane: 1, snout: 0.4, belly: 1, tail: 'thin' } },
   zebra:      { p: Q, h: 48, c: [0xf0f0f4, 0xf0f0f4, 0x2a2a2e], o: { rings: 4, mane: 1, maneC: 0x2a2a2e, neck: 0.14, snout: 0.5, snoutC: 0x2a2a2e } },
   giraffe:    { p: Q, h: 80, c: [0xf0c05a, 0xe0a83a, 0xb0782e], o: { neck: 0.85, lh: 0.5, spots: 1, spotC: 0xb0782e, horns: 'short', hornC: 0xb0782e, snout: 0.4 } },
-  elephant:   { p: Q, h: 62, c: [0x98a0aa, 0xb8bec8], o: { lh: 0.34, br: 0.30, hr: 0.34, trunk: 1, tusks: 1, ear: 'round', es: 2.1, earC: 0x8a929c, snout: 0, tail: 'thin' } },
+  elephant:   { p: Q, h: 62, c: [0x98a0aa, 0xb8bec8], o: { lh: 0.34, br: 0.30, hr: 0.34, trunk: 1, tusks: 1, ear: 'flap', es: 1.7, earC: 0x8a929c, snout: 0, tail: 'thin' } },
   rhino:      { p: Q, h: 46, c: [0xa8a8b0, 0xc4c4cc], o: { lh: 0.26, br: 0.29, hr: 0.30, horns: 'nose', ear: 'point', es: 0.8, snout: 0.2 } },
   hippo:      { p: Q, h: 42, c: [0x9a7a9a, 0xc4a0c0], o: { lh: 0.2, br: 0.31, hr: 0.36, wide: 1.1, ear: 'round', es: 0.5, snout: 0.8, snoutC: 0xc4a0c0 } },
   cheetah:    { p: Q, h: 40, c: [0xf0c03a, 0xf0e8d0, 0x4a3a28], o: { br: 0.17, lh: 0.36, spots: 1, belly: 1, tail: 'thin', snout: 0.35 } },
@@ -555,9 +567,9 @@ export const SPECS = {
   arctichare: { p: Q, h: 22, c: [0xf4f6fa, 0xffffff], o: { lh: 0.24, br: 0.2, ear: 'long', es: 1.2, tail: 'puff', snout: 0.3 } },
   // ---- Farm
   holstein:   { p: Q, h: 46, c: [0xf0f0ee, 0xf0c8d0, 0x2e2e32], o: { patches: 1, horns: 'short', ear: 'round', es: 1.1, snout: 0.7, snoutC: 0xf0c8d0, tail: 'thin' } },
-  highland:   { p: Q, h: 44, c: [0xc9762a, 0xa85e20], o: { br: 0.27, mane: 1, maneC: 0xa85e20, horns: 'long', hornC: 0xe0d4c0, ear: 'round', snout: 0.5 } },
+  highland:   { p: Q, h: 44, c: [0xc9762a, 0xa85e20], o: { br: 0.27, mane: 1, maneC: 0xa85e20, fringe: 1, fringeC: 0xb0682a, horns: 'long', hornC: 0xe0d4c0, ear: 'round', snout: 0.5 } },
   pig:        { p: Q, h: 32, c: [0xf0a0b8, 0xf8c0d0], o: { lh: 0.2, br: 0.27, hr: 0.30, ear: 'point', es: 1.1, snout: 0.7, snoutC: 0xf8c0d0, tail: 'thin' } },
-  sheep:      { p: Q, h: 36, c: [0xf0ead8, 0x6a6a72], o: { br: 0.28, wide: 1.05, hr: 0.24, headCov: 1, ear: 'round', es: 0.8, earC: 0x6a6a72, snout: 0.4, snoutC: 0x6a6a72, tail: 'puff', legsC: 1 } },
+  sheep:      { p: Q, h: 36, c: [0xf0ead8, 0x6a6a72], o: { br: 0.28, wide: 1.05, hr: 0.24, wool: 1, headC: 0x6a6a72, ear: 'round', es: 0.8, earC: 0x6a6a72, snout: 0.4, snoutC: 0x6a6a72, tail: 'puff', legsC: 1 } },
   goat:       { p: Q, h: 38, c: [0xb8a88a, 0xd8ccb0], o: { horns: 'short', hornC: 0x8a7a5a, ear: 'long', es: 0.8, belly: 1, tail: 'thin', snout: 0.4 } },
   horse:      { p: Q, h: 56, c: [0x8a5f3a, 0x6a4528], o: { neck: 0.3, mane: 1, maneC: 0x4a3018, tail: 'bush', tailC: 0x4a3018, snout: 0.7 } },
   donkey:     { p: Q, h: 48, c: [0x8a8590, 0xb8b4be], o: { neck: 0.2, ear: 'long', es: 1.3, tail: 'thin', belly: 1, snout: 0.6, snoutC: 0xb8b4be } },
@@ -587,13 +599,13 @@ export const SPECS = {
   redfox:     { p: Q, h: 28, c: [0xe0662a, 0xf0ead8], o: { ear: 'point', earC: 0x2a2a2e, tail: 'bush', tailC: 0xf0ead8, belly: 1, snout: 0.6 } },
   blackbear:  { p: Q, h: 46, c: [0x3f3a38, 0x5c5450], o: { lh: 0.26, br: 0.27, ear: 'round', tail: 'none', snout: 0.5, snoutC: 0x8a7a6a } },
   graywolf:   { p: Q, h: 40, c: [0x8a8f98, 0xd0d4da], o: { ear: 'point', tail: 'bush', belly: 1, snout: 0.7 } },
-  raccoon:    { p: Q, h: 26, c: [0x6f6a72, 0xa8a4ae, 0x2a2a2e], o: { ear: 'point', es: 0.9, tail: 'bush', snout: 0.5, snoutC: 0x2a2a2e } },
+  raccoon:    { p: Q, h: 26, c: [0x6f6a72, 0xa8a4ae, 0x2a2a2e], o: { ear: 'point', es: 0.9, tail: 'bush', snout: 0.5, snoutC: 0x2a2a2e, mask: 1 } },
   squirrel:   { p: 'squirrel', h: 22, c: [0xc9773a, 0xf0d8b8] },
   forestrabbit:{ p: Q, h: 22, c: [0xa89078, 0xd0c4ae], o: { lh: 0.22, br: 0.21, ear: 'long', es: 1.3, tail: 'puff', belly: 1, snout: 0.3 } },
   ghowl:      { p: 'owl', h: 34, c: [0x8a6f4a, 0xc4ae8a], o: { tufts: 1 } },
   moose:      { p: Q, h: 62, c: [0x5f4a38, 0x7a6248], o: { lh: 0.38, br: 0.27, horns: 'antler', hornC: 0xc9b088, ear: 'round', snout: 0.9, snoutC: 0x7a6248 } },
   beaver:     { p: Q, h: 26, c: [0x8a5f3a, 0x6a4528], o: { lh: 0.16, br: 0.25, ear: 'round', es: 0.6, tail: 'flat', snout: 0.4 } },
-  skunk:      { p: Q, h: 22, c: [0x2f2a30, 0xf0f0f4], o: { lh: 0.18, br: 0.19, ear: 'round', es: 0.7, tail: 'up', tailC: 0xf0f0f4, snout: 0.4 } },
+  skunk:      { p: Q, h: 22, c: [0x2f2a30, 0xf0f0f4], o: { lh: 0.18, br: 0.19, ear: 'round', es: 0.7, tail: 'up', tailC: 0xf0f0f4, snout: 0.4, stripe: 1 } },
   hedgehog:   { p: 'hedgehog', h: 18, c: [0xb09060, 0xe0cfa8] },
   // ---- Entrance Pond
   mallard:    { p: BD, h: 24, c: [0x8a7a62, 0xd0c4a8], o: { beak: 0.6, beakC: 0xf0d02a, headC: 0x3a7d4a, belly: 1 } },

@@ -156,6 +156,13 @@ progress. Lifetime points after a full clean from zero = 24,500 (+ any test `giv
 13. No base discs under any animal, ever (Kyle's standing rule: toys that have
     come to life need free legs). Species identity at distance comes from the
     figurine's own colors, the pen signs, and the hover tooltip.
+14. **Sign/UI icons are offscreen 3D renders** (`buildIcons` in render3d): a
+    temporary WebGLRenderer renders each species' geometry at 96×96 (3/4 view,
+    framed by bounding sphere), `toDataURL` read in the SAME task, then disposed.
+    Signs stamp the decoded Image (async — `signCounts` remembers the last counts
+    so `img.onload` can redraw); the DOM UI (carry slots, guide) uses the dataURL
+    directly. The toy chest at field center is a real PROP pushed FIRST in
+    `genWorld` (fixed position, consumes no rng — keep it before the rng loop).
 
 ## 8. If you have to recreate from nothing
 
