@@ -38,6 +38,14 @@ let pCount = 0;
 // scratch
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(),
       _s = new THREE.Vector3(1, 1, 1), _v = new THREE.Vector3();
+const _qIdent = new THREE.Quaternion(), _c = new THREE.Color(), _e = new THREE.Euler(),
+      _q2 = new THREE.Quaternion();
+let clouds = [], waterMat = null, beams = [];
+let motions = [];            // per-species motion class: fly | swim | hop | walk
+function easeOutBack(t) {
+  const c1 = 1.70158, c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
 const STANDEE_TILT = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.13, 0, 0));
 const SLEEP_TILT = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.13, 0, 0.24));
 const _ray = new THREE.Raycaster();
@@ -159,53 +167,78 @@ export function buildWorld(cfg) {
   ground.position.set(WORLD.w / 2, 0, WORLD.h / 2);
   worldGroup.add(ground);
 
-  // fences (the sim's wall rects, verbatim — gates are the gaps already in them)
+  // fences — instanced: one draw for wood, one for the indoor glass houses
   const woodMat = new THREE.MeshLambertMaterial({ color: 0x7a5634 });
-  const glassMats = {};   // taller translucent walls for the indoor houses
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   const INDOOR = { aquarium: 0x59c8e8, reptile: 0xd8b060, butterfly: 0xd88ae8 };
-  for (const w of walls) {
-    const indoor = INDOOR[w.hab];
-    const hgt = indoor ? 44 : 24;
-    let mat = woodMat;
-    if (indoor) {
-      glassMats[w.hab] = glassMats[w.hab] || new THREE.MeshLambertMaterial({
-        color: indoor, transparent: true, opacity: 0.42, depthWrite: false });
-      mat = glassMats[w.hab];
-    }
-    const m = new THREE.Mesh(unitBox, mat);
-    m.scale.set(Math.max(w.w, 6), hgt, Math.max(w.h, 6));
-    m.position.set(w.x + w.w / 2, hgt / 2, w.y + w.h / 2);
-    worldGroup.add(m);
-  }
+  const woodWalls = walls.filter(w => !INDOOR[w.hab]);
+  const glassWalls = walls.filter(w => INDOOR[w.hab]);
+  const placeWall = (im, w, i, hgt) => {
+    _p.set(w.x + w.w / 2, hgt / 2, w.y + w.h / 2);
+    _s.set(Math.max(w.w, 6), hgt, Math.max(w.h, 6));
+    _m.compose(_p, _qIdent, _s);
+    im.setMatrixAt(i, _m);
+  };
+  const woodIM = new THREE.InstancedMesh(unitBox, woodMat, woodWalls.length);
+  woodWalls.forEach((w, i) => placeWall(woodIM, w, i, 24));
+  const glassIM = new THREE.InstancedMesh(unitBox,
+    new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.42, depthWrite: false }),
+    glassWalls.length);
+  glassWalls.forEach((w, i) => {
+    placeWall(glassIM, w, i, 44);
+    glassIM.setColorAt(i, _c.set(INDOOR[w.hab]));
+  });
+  worldGroup.add(woodIM, glassIM);
 
-  // pens: framed slabs + sign boards
-  penSlabs = []; signCtxs = [];
+  // pens — instanced frames/slabs/posts (unique-texture sign boards stay individual)
+  signCtxs = [];
+  const frameIM = new THREE.InstancedMesh(unitBox, new THREE.MeshLambertMaterial(), PENS.length);
+  const slabIM = new THREE.InstancedMesh(unitBox, new THREE.MeshLambertMaterial(), PENS.length);
+  const postIM = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.4, 1.4, 15), woodMat, PENS.length);
+  penSlabs = { im: slabIM, bases: [] };
   for (let i = 0; i < PENS.length; i++) {
     const pen = PENS[i], h = pen.hab;
-    const frame = new THREE.Mesh(unitBox, new THREE.MeshLambertMaterial({ color: h.penEdge }));
-    frame.scale.set(pen.w + 6, 1.6, pen.h + 6);
-    frame.position.set(pen.x + pen.w / 2, 0.8, pen.y + pen.h / 2);
-    worldGroup.add(frame);
-    const slabMat = new THREE.MeshLambertMaterial({ color: h.pen });
-    const slab = new THREE.Mesh(unitBox, slabMat);
-    slab.scale.set(pen.w - 4, 2.4, pen.h - 4);
-    slab.position.set(pen.x + pen.w / 2, 1.2, pen.y + pen.h / 2);
-    worldGroup.add(slab);
-    penSlabs.push({ mesh: slab, base: new THREE.Color(h.pen) });
+    _p.set(pen.x + pen.w / 2, 0.8, pen.y + pen.h / 2);
+    _s.set(pen.w + 6, 1.6, pen.h + 6);
+    _m.compose(_p, _qIdent, _s);
+    frameIM.setMatrixAt(i, _m);
+    frameIM.setColorAt(i, _c.set(h.penEdge));
+    _p.set(pen.x + pen.w / 2, 1.2, pen.y + pen.h / 2);
+    _s.set(pen.w - 4, 2.4, pen.h - 4);
+    _m.compose(_p, _qIdent, _s);
+    slabIM.setMatrixAt(i, _m);
+    slabIM.setColorAt(i, _c.set(h.pen));
+    penSlabs.bases.push(new THREE.Color(h.pen));
+    _p.set(pen.x + pen.w / 2, 7.5, pen.y + pen.h + 2);
+    _s.set(1, 1, 1);
+    _m.compose(_p, _qIdent, _s);
+    postIM.setMatrixAt(i, _m);
 
-    // sign standee at the pen's south (camera-facing) edge
     const cv2 = document.createElement('canvas'); cv2.width = 256; cv2.height = 64;
     const sc = cv2.getContext('2d');
     const tex = canvasTex(cv2);
     signCtxs.push({ canvas: cv2, ctx: sc, tex, pen });
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 15), woodMat);
-    post.position.set(pen.x + pen.w / 2, 7.5, pen.y + pen.h + 2);
-    worldGroup.add(post);
     const board = new THREE.Mesh(new THREE.PlaneGeometry(52, 13),
       new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
     board.position.set(pen.x + pen.w / 2, 18, pen.y + pen.h + 2.5);
     worldGroup.add(board);
+  }
+  worldGroup.add(frameIM, slabIM, postIM);
+
+  // themed pen dressing (all instanced / shared, view-only flourish)
+  buildPenDressing(unitBox);
+
+  // drifting cloud shadows over the whole zoo
+  clouds = [];
+  const cloudGeo = new THREE.CircleGeometry(1, 26);
+  const cloudMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.055, depthWrite: false });
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.Mesh(cloudGeo, cloudMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(Math.random() * 3000, 0.45, 300 + Math.random() * 2400);
+    m.scale.setScalar(180 + Math.random() * 220);
+    m.userData.v = 8 + Math.random() * 8;
+    worldGroup.add(m); clouds.push(m);
   }
 
   // habitat banners
@@ -242,6 +275,51 @@ export function buildWorld(cfg) {
   buildPlayer();
   buildFxMeshes();
   rebuildDynamic();     // props + deco from the current seed
+}
+
+// themed dressing inside the pens — water, flowers, dry/green tufts, hay bales
+function buildPenDressing(unitBox) {
+  const { PENS } = CFG;
+  const put = (im, i, x, y, z, sx, sy, sz) => {
+    _p.set(x, y, z); _s.set(sx, sy, sz); _m.compose(_p, _qIdent, _s); im.setMatrixAt(i, _m);
+  };
+  // animated water for the aquarium tanks + pond
+  const waterPens = PENS.filter(p => p.hab.key === 'aquarium' || p.hab.key === 'pond');
+  waterMat = new THREE.MeshLambertMaterial({ color: 0x3fb8e8, transparent: true, opacity: 0.55, depthWrite: false });
+  const waterIM = new THREE.InstancedMesh(unitBox, waterMat, waterPens.length);
+  waterPens.forEach((p, i) => put(waterIM, i, p.x + p.w / 2, 3.4, p.y + p.h / 2, p.w - 12, 2, p.h - 12));
+  worldGroup.add(waterIM);
+  // flowers in every butterfly section
+  const fPens = PENS.filter(p => p.hab.key === 'butterfly');
+  const fCols = [0xe668a0, 0xf0d02a, 0xffffff, 0xc48aff];
+  const flowerIM = new THREE.InstancedMesh(new THREE.SphereGeometry(3.6, 8, 8),
+    new THREE.MeshLambertMaterial(), fPens.length * 3);
+  fPens.forEach((p, i) => {
+    for (let k = 0; k < 3; k++) {
+      const j = i * 3 + k;
+      put(flowerIM, j, p.x + 16 + Math.random() * (p.w - 32), 4 + k, p.y + p.h * 0.4 + Math.random() * (p.h * 0.5 - 20), 1, 1, 1);
+      flowerIM.setColorAt(j, _c.set(fCols[(i + k) % 4]));
+    }
+  });
+  worldGroup.add(flowerIM);
+  // grass tufts: dry gold on the dusty plains, green in the woods
+  const tuft = (habs, color) => {
+    const pens = PENS.filter(p => habs.includes(p.hab.key));
+    const im = new THREE.InstancedMesh(new THREE.ConeGeometry(3.2, 10, 6),
+      new THREE.MeshLambertMaterial({ color }), pens.length * 3);
+    pens.forEach((p, i) => {
+      for (let k = 0; k < 3; k++)
+        put(im, i * 3 + k, p.x + 14 + Math.random() * (p.w - 28), 5, p.y + p.h * 0.38 + Math.random() * (p.h * 0.55 - 18), 1, 1, 1);
+    });
+    worldGroup.add(im);
+  };
+  tuft(['savanna', 'outback'], 0xc9a84c);
+  tuft(['forest', 'jungle'], 0x3f7d38);
+  // a hay bale in every farm pen
+  const hPens = CFG.PENS.filter(p => p.hab.key === 'farm');
+  const hayIM = new THREE.InstancedMesh(unitBox, new THREE.MeshLambertMaterial({ color: 0xd9b45e }), hPens.length);
+  hPens.forEach((p, i) => put(hayIM, i, p.x + p.w - 22, 5, p.y + p.h - 26, 18, 10, 12));
+  worldGroup.add(hayIM);
 }
 
 // per-seed scatter: props & deco (called again by newZoo with the fresh arrays)
@@ -342,16 +420,30 @@ function makeMiniTex(sp) {
 function makeBigTex(sp) {
   const cv2 = document.createElement('canvas'); cv2.width = cv2.height = 256;
   const c = cv2.getContext('2d');
+  // soft species-tint aura: keeps look-alike species (butterflies, snakes)
+  // tellable apart at life size — the exact-section rule stays readable
+  const g = c.createRadialGradient(128, 138, 20, 128, 138, 116);
+  g.addColorStop(0, sp.tint + 'aa');
+  g.addColorStop(1, sp.tint + '00');
+  c.fillStyle = g;
+  c.beginPath(); c.arc(128, 138, 116, 0, Math.PI * 2); c.fill();
   c.font = '204px "Segoe UI Emoji", sans-serif';
   c.textAlign = 'center'; c.textBaseline = 'middle';
   c.fillText(sp.emoji, 128, 140);
   return canvasTex(cv2);
 }
 
+const HOPPERS = new Set(['treefrog', 'dartfrog', 'bullfrog', 'farmrabbit', 'forestrabbit',
+  'arctichare', 'quokka', 'chicken', 'duck', 'goose', 'toucan', 'macaw', 'kookaburra',
+  'sugarglider', 'squirrel', 'kangaroo', 'emperor', 'rockhopper']);
 export function speciesAssets(SP) {
   SPl = SP;
   spStart = []; let acc = 0;
   for (const sp of SP) { spStart.push(acc); acc += sp.qty; }
+  motions = SP.map(sp =>
+    sp.hab === 'butterfly' ? 'fly'
+    : (sp.hab === 'aquarium' || sp.key === 'koi' || sp.key === 'mallard' || sp.key === 'swan') ? 'swim'
+    : HOPPERS.has(sp.key) ? 'hop' : 'walk');
   const quad = new THREE.PlaneGeometry(1, 1);
   miniMeshes = []; bigMeshes = [];
   for (const sp of SP) {
@@ -432,6 +524,24 @@ function buildFxMeshes() {
     new THREE.MeshBasicMaterial({ color: 0xffd75e, transparent: true, opacity: 0.9 }));
   tutOrbit.visible = false;
   scene.add(tutOrbit);
+  // transformation light-beam pool
+  beams = [];
+  const beamGeo = new THREE.CylinderGeometry(9, 15, 130, 12, 1, true);
+  for (let i = 0; i < 8; i++) {
+    const b = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({
+      color: 0xffe9a0, transparent: true, opacity: 0.85,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    b.visible = false;
+    scene.add(b); beams.push(b);
+  }
+}
+export function beam(x, y) {
+  const b = beams.find(b => !b.visible) || beams[0];
+  if (!b) return;
+  b.position.set(x, 62, y);
+  b.scale.set(1, 1, 1);
+  b.userData.t = 0;
+  b.visible = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -545,22 +655,35 @@ export function frame(io) {
     mesh.count = n;
   }
 
-  // life-size displays + shared blob shadows
+  // life-size displays + shared blob shadows — each species moves like itself
   let shN = 0;
   for (let i = 0; i < SPl.length; i++) {
     const mesh = bigMeshes[i], list = G.displays[i];
     let n = 0;
     const size = (SPl[i].hab === 'butterfly' || SPl[i].key === 'leafant') ? 46 : 72;
+    const motion = motions[i];
     for (const d of list) {
-      const grow = (0.3 + 0.7 * d.born) * size;
-      const wob = d.mode === 'walk' ? Math.abs(Math.sin(simT * 8 + d.x)) * 4 : 0;
-      _p.set(d.x, grow * 0.44 + wob, d.y);
+      const grow = (0.3 + 0.7 * easeOutBack(d.born)) * size;   // overshoot pop on transform
+      const ph = d.x;
+      let lift = 0, rotZ = 0;
+      if (motion === 'fly') { lift = 15 + Math.sin(simT * 1.7 + ph) * 7; rotZ = Math.sin(simT * 9 + ph) * 0.14; }
+      else if (motion === 'swim') { lift = 5 + Math.sin(simT * 1.3 + ph) * 4; rotZ = Math.sin(simT * 2 + ph) * 0.08; }
+      else if (motion === 'hop' && d.mode === 'walk') lift = Math.abs(Math.sin(simT * 9 + ph)) * 8;
+      else if (d.mode === 'walk') lift = Math.abs(Math.sin(simT * 8 + ph)) * 4;
+      _p.set(d.x, grow * 0.44 + lift, d.y);
       _s.set(grow, grow, 1);
-      _m.compose(_p, d.mode === 'sleep' ? SLEEP_TILT : STANDEE_TILT, _s);
+      _q.copy(d.mode === 'sleep' ? SLEEP_TILT : STANDEE_TILT);
+      const spinY = d.born < 1 ? (1 - d.born) * 2.2 : 0;       // newborn twirl
+      if (rotZ || spinY) {
+        _e.set(0, spinY, rotZ);
+        _q.multiply(_q2.setFromEuler(_e));
+      }
+      _m.compose(_p, _q, _s);
       mesh.setMatrixAt(n++, _m);
       if (shN < 618) {
         _p.set(d.x, 0.5, d.y + 4);
-        _s.set(size * 0.34, size * 0.2, 1);
+        const sh = motion === 'fly' ? 0.2 : 0.34;              // fliers cast smaller shadows
+        _s.set(size * sh, size * sh * 0.58, 1);
         _m.compose(_p, _shadowQuat, _s);
         shadowMesh.setMatrixAt(shN++, _m);
       }
@@ -621,12 +744,34 @@ export function frame(io) {
     } else tutOrbit.visible = false;
   }
 
-  // pen flashes
-  for (let i = flashes.length - 1; i >= 0; i--) {
-    const f = flashes[i]; f.t += dt;
-    const slab = penSlabs[f.idx];
-    if (f.t > 0.7) { slab.mesh.material.color.copy(slab.base); flashes.splice(i, 1); continue; }
-    slab.mesh.material.color.copy(slab.base).lerp(_red, 0.75 * (1 - f.t / 0.7));
+  // pen flashes (per-instance color on the shared slab mesh)
+  if (flashes.length) {
+    for (let i = flashes.length - 1; i >= 0; i--) {
+      const f = flashes[i]; f.t += dt;
+      if (f.t > 0.7) {
+        penSlabs.im.setColorAt(f.idx, penSlabs.bases[f.idx]);
+        flashes.splice(i, 1); continue;
+      }
+      _c.copy(penSlabs.bases[f.idx]).lerp(_red, 0.75 * (1 - f.t / 0.7));
+      penSlabs.im.setColorAt(f.idx, _c);
+    }
+    penSlabs.im.instanceColor.needsUpdate = true;
+  }
+
+  // ambient world motion: water shimmer, drifting cloud shadows, light beams
+  if (waterMat) waterMat.opacity = 0.5 + Math.sin(simT * 1.5) * 0.08;
+  for (const cl of clouds) {
+    cl.position.x += cl.userData.v * dt;
+    if (cl.position.x > 3200) cl.position.x = -200;
+  }
+  for (const b of beams) {
+    if (!b.visible) continue;
+    b.userData.t += dt;
+    const t = b.userData.t;
+    if (t > 0.85) { b.visible = false; continue; }
+    b.scale.set(1 + t * 0.7, 1, 1 + t * 0.7);
+    b.rotation.y += dt * 2.2;
+    b.material.opacity = 0.85 * (1 - t / 0.85);
   }
 
   // particles

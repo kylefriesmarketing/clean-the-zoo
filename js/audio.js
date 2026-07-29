@@ -18,7 +18,10 @@ function ctx() {
   return ac;
 }
 
-export function setMuted(m) { muted = m; }
+export function setMuted(m) {
+  muted = m;
+  if (master) master.gain.value = m ? 0 : 0.5;   // silences ambience beds too
+}
 export function isMuted() { return muted; }
 export function unlock() { try { ctx(); } catch (_) {} }
 
@@ -72,3 +75,69 @@ export const sfx = {
   click()    { tone(880, 0.03, { type: 'triangle', vol: 0.08 }); },
   whistleUp(){ tone(900, 0.3, { type: 'sine', vol: 0.1, slide: 500 }); },
 };
+
+// --- ambient beds (per-zone; switched by main on habitat change) -------------
+// Continuous nodes + timers are tracked and torn down on every switch so beds
+// never stack (the Age of Toys ambience-leak lesson).
+let ambKind = null;
+const ambNodes = [], ambTimers = [];
+
+function ambStop() {
+  for (const n of ambNodes) { try { n.stop ? n.stop() : n.disconnect(); } catch (_) {} }
+  ambNodes.length = 0;
+  for (const t of ambTimers) clearTimeout(t);
+  ambTimers.length = 0;
+}
+function windBed(gainV, lp) {
+  const a = ctx();
+  const len = a.sampleRate * 2;
+  const buf = a.createBuffer(1, len, a.sampleRate);
+  const d = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) {                       // brown-ish noise
+    last = (last + (Math.random() * 2 - 1) * 0.02) * 0.98;
+    d[i] = last * 3;
+  }
+  const src = a.createBufferSource(); src.buffer = buf; src.loop = true;
+  const f = a.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp;
+  const g = a.createGain(); g.gain.value = gainV;
+  src.connect(f); f.connect(g); g.connect(master);
+  src.start();
+  ambNodes.push(src, g);
+}
+function chirpLoop(min, max, fn) {
+  const tick = () => {
+    if (ambKind === null) return;
+    fn();
+    ambTimers.push(setTimeout(tick, (min + Math.random() * (max - min)) * 1000));
+  };
+  ambTimers.push(setTimeout(tick, 800 + Math.random() * 1200));
+}
+
+export function ambience(kind) {
+  if (kind === ambKind) return;
+  let a; try { a = ctx(); } catch (_) { return; }      // before user gesture: no-op
+  ambKind = null;                                       // stops chirp chains
+  ambStop();
+  ambKind = kind;
+  if (!kind) return;
+  if (kind === 'outdoor') {
+    windBed(0.045, 480);
+    chirpLoop(2.5, 7, () => {                           // distant songbirds
+      const f0 = 1800 + Math.random() * 900;
+      tone(f0, 0.12, { type: 'sine', vol: 0.035, slide: -500 });
+      tone(f0 * 0.8, 0.1, { type: 'sine', vol: 0.03, at: 0.15, slide: 300 });
+    });
+  } else if (kind === 'water') {
+    windBed(0.03, 240);
+    chirpLoop(0.7, 2.4, () => {                         // rising bubbles
+      tone(260 + Math.random() * 160, 0.14, { type: 'sine', vol: 0.04, slide: 420 });
+    });
+  } else if (kind === 'house') {
+    windBed(0.022, 200);                                // hushed room tone
+    chirpLoop(4, 9, () => {
+      tone(1046, 0.5, { type: 'triangle', vol: 0.015 }); // soft glasshouse chime
+      tone(1568, 0.4, { type: 'triangle', vol: 0.01, at: 0.12 });
+    });
+  }
+}

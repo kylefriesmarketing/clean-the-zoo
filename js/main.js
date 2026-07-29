@@ -8,7 +8,7 @@
 
 import { WORLD, FIELD, SPAWN_POINT, HABITATS, SPECIES, EMOJI_FALLBACK,
          UPGRADES, POINTS, PLAYER, REACH, WRANGLER_PAD, SAVE_KEY } from './data.js';
-import { sfx, setMuted, isMuted, unlock } from './audio.js';
+import { sfx, setMuted, isMuted, unlock, ambience } from './audio.js';
 import * as r3d from './render3d.js';
 
 // --- error capture for verification ----------------------------------------
@@ -264,6 +264,7 @@ function placeById(id, silent) {
     award(POINTS.place, px, py - 14);
     sfx.correct(); setTimeout(() => sfx.transform(), 120);
     burst(px, py, sp.tint, 16);
+    if (ready3d) r3d.beam(px, py);          // the transformation light pillar
     if (G.placedBySp[s.sp] === sp.qty) {
       award(POINTS.species);
       msg(`✅ Species complete! All ${sp.qty} ${sp.name}s are home! +${POINTS.species}⭐`, 'good');
@@ -568,10 +569,13 @@ function update(dt) {
     if (tryPlaceSelected(true)) G.wranglerCd = 0.4;
   }
 
-  // habitat presence HUD
+  // habitat presence HUD + ambient bed
   const hab = habAt(p.x, p.y);
-  if (hab !== lastHab) { lastHab = hab; ui.habitat(hab); }
-  else if (hab) ui.habitatProgress(hab);
+  if (hab !== lastHab) {
+    lastHab = hab; ui.habitat(hab);
+    const AMB = { aquarium: 'water', pond: 'water', reptile: 'house', butterfly: 'house' };
+    ambience(hab ? (AMB[hab.key] || 'outdoor') : 'outdoor');
+  } else if (hab) ui.habitatProgress(hab);
 
   // tutorial step 1→2 transition (arrived at habitat)
   if (G.tut === 1 && G.tutTargetSp && hab && hab.key === G.tutTargetSp.hab) { G.tut = 2; ui.tut(); }
@@ -927,6 +931,7 @@ window.__ctz = {
   buy: buyUpgrade,
   save: saveGame, load: loadGame,
   hardReset() { resetting = true; localStorage.removeItem(SAVE_KEY); location.reload(); },
+  enter() { const b = document.getElementById('btn-enter'); if (b) b.click(); },
   msg,
   shot(w = 1600, h = 900) {
     // hidden pane: the loop skips view() while hidden, so drive one frame here.
@@ -951,8 +956,15 @@ function boot() {
   document.getElementById('btn-mute').textContent = G.settings.mute ? '🔇 Sound: Off' : '🔊 Sound: On';
   document.getElementById('btn-parts').textContent = G.settings.particles ? '✨ Particles: On' : '✨ Particles: Off';
   ui.zoo(); ui.points(); ui.carry(); ui.tut();
-  if (!loaded) msg('🦁 Welcome, Zookeeper! The zoo needs you!', 'gold');
-  else if (!G.complete && G.placedTotal > 0)
-    msg(`Welcome back! ${(G.spawns.length - G.placedTotal).toLocaleString()} animals still need you.`, 'good');
+  show('ov-title');
+  document.getElementById('btn-enter').addEventListener('click', () => {
+    hide('ov-title');
+    unlock();
+    ambience('outdoor');
+    sfx.click();
+    if (!loaded) msg('🦁 Welcome, Zookeeper! The zoo needs you!', 'gold');
+    else if (!G.complete && G.placedTotal > 0)
+      msg(`Welcome back! ${(G.spawns.length - G.placedTotal).toLocaleString()} animals still need you.`, 'good');
+  });
 }
 boot();

@@ -1,0 +1,181 @@
+# 🦁 CLEAN THE ZOO! — The Handoff Bible
+
+**Written by Claude (Fable 5) on 2026-07-27 for Kyle (kylefriesmarketing / kfreezer666@gmail.com).**
+Purpose: if this chat is ever lost, this ONE file lets Kyle — or any fresh Claude session —
+recreate the project, understand every decision, and continue exactly where we left off.
+It rides inside the game's own GitHub repo, so wherever the code is, this knowledge is.
+
+---
+
+## 1. What this is
+
+**Clean the Zoo!** — a cozy 3D sorting game built from Kyle's 26-page design brief PDF
+(`Clean_the_Zoo_Complete_Game_Design (1).pdf`, "Developer handoff v1.0" — originally a
+Roblox commissioning brief). A zoo disaster scattered **1,500 miniature animals** (120
+species) into a central field; the player returns each one to its **exact species section**
+inside one of **ten walk-in habitats**; correct placement transforms it into a life-size
+animal. Zoo Points buy four upgrade lines. The **end goal is a Roblox port** — this HTML
+build is the playable reference implementation that proves the whole design.
+
+- **LIVE:** https://kylefriesmarketing.github.io/clean-the-zoo/
+- **Repo:** `kylefriesmarketing/clean-the-zoo` (GitHub Pages, main branch root; deploy = `git push origin main`)
+- **Local:** `C:\Users\kylef\tools\node\node.exe serve.mjs 8414` → http://localhost:8414
+  (ES modules — needs a server, not file://). Launch config `clean-the-zoo` in the
+  workspace `.claude/launch.json`.
+- **Workspace:** `C:\Users\kylef\Downloads\New folder\clean-the-zoo\` — the parent
+  "New folder" holds many unrelated projects and its root .git is EMPTY/broken; this
+  subfolder has its OWN real git repo.
+
+## 2. Build history (one line each)
+
+1. **2D build** (canvas top-down) — full brief scope, verified, deployed. Lives at git `9b54741`.
+2. **3D conversion** — Three.js r160 (vendored `lib/three.module.js`), sim untouched.
+3. **Living-zoo polish** — instancing perf pass, species motion, transformation beam,
+   themed pen dressing, cloud shadows, ambient audio, title screen. (This commit.)
+
+## 3. Architecture — the load-bearing ideas
+
+```
+index.html      all CSS + HUD/overlay DOM (title, upgrades, guide, end screen, touch)
+js/data.js      ALL content & tuning: WORLD/FIELD/HABITATS layout, the 120-species
+                roster (exact brief quantities — subtotals verified to 1,500),
+                EMOJI_FALLBACK, UPGRADES (tiers+costs), POINTS, PLAYER, SAVE_KEY
+js/main.js      the SIM + UI: world gen (seeded), pens/walls, pickup/carry/place,
+                economy, save/load, tutorial, input (kb/mouse/touch), minimap, __ctz
+js/render3d.js  the VIEW: Three.js scene — pure presentation, no game state
+js/audio.js     WebAudio synth sfx + per-zone ambient beds (no audio files)
+serve.mjs       tiny static server
+lib/three.module.js   vendored Three r160 (self-contained for GitHub Pages)
+```
+
+**Iron invariants:**
+1. **The sim is 2D.** Everything gameplay lives in `(x, y)`; render3d maps it to 3D as
+   `(x, elevation, y)`. The 3D layer NEVER holds game state — it reads `G` each frame.
+   This is what made the 2D→3D swap safe and is what makes the Roblox port a translation.
+2. **Data-driven content.** Adding a species = one line in `SPECIES` in data.js. Pens,
+   signs, guide, textures, instanced meshes all derive from it. Never hardcode a species
+   list anywhere else.
+3. **Deterministic world.** `genWorld()` uses mulberry32(seed); spawn ids are contiguous
+   per species in SPECIES order (`spStart` prefix sums in render3d rely on this). The save
+   stores the seed + placed ids, not positions.
+4. **Wrong placement never deletes** (brief §7). Rejection = message naming the correct
+   habitat + red pen flash. Manual E in a pen auto-switches selection if a *different*
+   carried animal matches (QoL, navigation still honest).
+5. **Fixed camera yaw** (south of player, looking north). This is why the emoji-standee
+   quads never need billboarding — one shared orientation (`STANDEE_TILT`). If you ever
+   add camera rotation, every standee needs per-frame billboarding — think twice.
+6. **Display cap** — max 5 life-size animals per species render; the counter always shows
+   true progress (brief §6 "representative group").
+
+## 4. The economy (all verified to the coin)
+
+- +10/placement, +50 species complete, +250 habitat complete, +1,000 full zoo
+  → total earnable per clean = **24,500**.
+- Upgrade tier costs 100/350/1,000/2,500 (wrangler: 350/1,000/2,500, 3 tiers) →
+  full max-out costs **15,700**. One full clean affords everything, as designed.
+- Carrier 1→5 · Whistle 0/56/98/140/196 px magnet (4/7/10/14 studs × 14) ·
+  Speed +0–40% · Wrangler: exact-pen auto → near-pen (130px pad) → any carried animal.
+- "Scatter a Fresh Zoo" keeps points/upgrades/best (brief §9 round model).
+
+## 5. Verification playbook (how we KNOW it works)
+
+`window.__ctz` in the console (all real code paths, no shortcuts):
+- `.state()` — placed/points/upgrades/habs/errors summary
+- `.tp(x,y)` `.pickNearest()` `.place()` — drive the loop
+- `.sweep(n)` — teleport→pickup→teleport→place n animals through real functions
+- `.buy(key)` `.give(n)` — economy; `.save()` `.hardReset()` `.enter()` (title button)
+- `.shot(w,h)` — offscreen screenshot (see traps §7)
+- `window.__ctzErrors` — captured console/window errors; **must stay 0**
+
+**The battery** (run after any change): pickup → cap enforced at tier 0 → wrong pen
+rejects w/o deleting → correct pen +10 exactly → sweep first 18 (all Clownfish) = +230
+exactly (180+50) → finish aquarium = +2,870 exactly (1,920+700+250) → buy denial/purchase/
+max caps → save → reload → state identical → sweep everything + place leftovers →
+complete:true, end screen, best time, every species full → "Scatter a Fresh Zoo" keeps
+progress. Lifetime points after a full clean from zero = 24,500 (+ any test `give`).
+
+## 6. What shipped beyond the basics (polish pass)
+
+- **Species motion classes** (render3d `motions`): butterflies **fly** (hover+flutter),
+  aquarium+koi/mallard/swan **swim** (glide+roll), 18 hoppy species **hop**, rest walk-bob.
+  Sleepers lean (SLEEP_TILT).
+- **Transformation payoff**: easeOutBack overshoot pop + newborn twirl + additive gold
+  **light beam** (pool of 8) + confetti + chime.
+- **Life-size tint aura** in `makeBigTex` — look-alike species (12 butterflies, 4 snakes)
+  stay tellable at life size. Don't remove; it carries the exact-section design rule.
+- **Themed pen dressing** (instanced): water slabs w/ opacity shimmer (aquarium+pond),
+  flowers (butterfly), dry tufts (savanna/outback), green tufts (forest/jungle), hay (farm).
+- **Indoor houses** (aquarium/reptile/butterfly): tall translucent glass walls (44 vs 24).
+- **Cloud shadows** drifting across the ground; blob shadows under all animals/player.
+- **Ambience** (audio.js `ambience(kind)`): 'outdoor' wind+songbirds, 'water' bubbles,
+  'house' hush+chimes — switched on habitat change in main's update(); nodes+timers
+  tracked and torn down on switch (beds must never stack).
+- **Title screen** = the audio unlock (autoplay policy) — `#ov-title`, btn-enter.
+- **Perf**: walls/pen frames/slabs/posts/dressing all InstancedMesh (~5 draws instead of
+  ~700 meshes). Pen flash = per-instance color lerp on the slab InstancedMesh.
+
+## 7. ⚠️ THE TRAPS (each cost real debugging — do not relearn)
+
+1. **Habitat rects must NEVER overlap.** A Farm/Forest overlap once put the Goose pen
+   over the Gray Wolf pen and `penAt` resolved wrong (sweep died mid-forest). A boot
+   assertion console.errors on overlap — keep it. Current safe layout is in data.js.
+2. **The beforeunload autosave resurrects wiped saves.** Any reset must set the
+   `resetting` flag before `localStorage.removeItem` (Reset button and `hardReset` do).
+3. **Hidden Browser pane**: reports 0×0 canvas AND `view()` never runs (loop gates on
+   `!document.hidden`), AND rAF is dead, AND timers throttle to ~1Hz. So: `__ctz.shot()`
+   drives one `view(10)` frame (dt=10 snaps the camera lerp) then `toDataURL` in the SAME
+   synchronous task. Screenshots: POST the dataURL to a local receiver (a port-8398 copy
+   of the workspace `tools-shot-receiver.mjs`; 8399 is usually taken by another session) —
+   NEVER pipe base64 through tool results.
+4. **`born` grow-in looks like missing animals** in throttled hidden tabs — freshly placed
+   displays are 0.3-scale specks for a few real-world seconds. Wait ~7s before shots.
+5. **Whistle drags animals** toward a parked player during waits (that's the magnet
+   working); don't chase "mystery strays" in tests.
+6. **Emoji**: 2023+ glyphs (🫎🪿🫏🪼) and ZWJ (polar bear) may be missing — `emojiOk()`
+   pixel-probes at boot, `EMOJI_FALLBACK` maps substitutes. Windows renders all current
+   ones; keep the probe for other platforms.
+7. **Ports**: another session often holds 8412/8399. This project = server 8414, shot
+   receiver 8398.
+8. **Do not re-add penFlash via materials** — slabs are ONE InstancedMesh; flashes are
+   per-instance `setColorAt` + `instanceColor.needsUpdate`.
+9. Parent folder's `.git` is EMPTY (no undo there!) — only `clean-the-zoo/.git` is real.
+10. The wheel cycles carry ONLY when no overlay is open (guard in the wheel handler).
+
+## 8. If you have to recreate from nothing
+
+Everything needed is in this repo (`git clone https://github.com/kylefriesmarketing/clean-the-zoo`).
+The design brief PDF is Kyle's (Downloads folder); its roster/economy/rules are fully
+embedded in data.js + this file, so the PDF is NOT required to continue. The 2D build,
+if ever wanted, is commit `9b54741`.
+
+## 9. Where we left off / what's next (in rough priority)
+
+1. **Retention layer** (brief §9): 3 rotating daily missions ("return 30 aquatic
+   animals"), badges (first species / first habitat / all habitats / full zoo / speed),
+   a badges panel. All localStorage; economy hooks already exist (stats live in G).
+2. **Mobile pass**: touch works; needs a real-device perf check (instancing helped;
+   DPR capped 1.5). Consider draw-distance culling of far habitat boards.
+3. **More world charm**: per-habitat props inside pens (iceberg, log, termite mound),
+   day/night tint, more prop variety in the field.
+4. **Zoom control** (pinch exists for nothing yet; wheel is taken by carry-cycle —
+   consider +/- keys).
+5. **THE ROBLOX PORT** (the end goal). The brief's §11 service map ↔ this code:
+   AnimalConfig=data.js SPECIES · SpawnService=genWorld (seeded, unique ids) ·
+   CarryService=pickup/carried/caps · PlacementService=placeById/tryPlaceSelected ·
+   HabitatService=placedBySp/ByHab+displays · UpgradeService=buyUpgrade+UPGRADES ·
+   RoundService=newZoo/complete · DataService=saveGame/loadGame · UI=ui.* · plus
+   server-authority, multiplayer shared round, monetization passes (§10) — all
+   deferred by design to the Roblox phase. Port sim logic first, prove the Farm
+   vertical slice (brief's own milestone 1), then scale.
+
+## 10. How a fresh Claude session should start
+
+1. Read this file, then `README.md` (overlapping but shorter).
+2. Run the local server, open the game, run the §5 battery — green before touching anything.
+3. Kyle's style: batch work, verify everything headlessly (DOM/state checks over
+   screenshots), never read binary assets, push to a finished verified result, deploy
+   live via `git push origin main`, keep him posted in plain language.
+4. After any change: battery + `__ctzErrors` must be 0 + deploy + verify the LIVE site
+   boots (check `__ctz.state()` on production).
+
+— The zoo is clean, the code is tidy, and the gate is open. 🦁
