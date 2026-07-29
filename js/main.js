@@ -1,13 +1,15 @@
 // ============================================================================
 // CLEAN THE ZOO! — main.js
-// Top-down 2D canvas build of the full design brief: central disaster field,
-// ten walk-in habitats, 120 species sections, 1,500 collectibles, four upgrade
-// lines, transformation payoff, saving. HTML-first build; Roblox port later.
+// Sim + UI for the full design brief: central disaster field, ten walk-in
+// habitats, 120 species sections, 1,500 collectibles, four upgrade lines,
+// transformation payoff, saving. The sim stays 2D (x, y); render3d.js draws
+// it as a walkable 3D zoo. HTML-first build; Roblox port later.
 // ============================================================================
 
 import { WORLD, FIELD, SPAWN_POINT, HABITATS, SPECIES, EMOJI_FALLBACK,
          UPGRADES, POINTS, PLAYER, REACH, WRANGLER_PAD, SAVE_KEY } from './data.js';
 import { sfx, setMuted, isMuted, unlock } from './audio.js';
+import * as r3d from './render3d.js';
 
 // --- error capture for verification ----------------------------------------
 window.__ctzErrors = [];
@@ -17,17 +19,14 @@ console.error = (...a) => { __ctzErrors.push(a.map(String).join(' ')); _cerr(...
 
 // --- canvas -----------------------------------------------------------------
 const cv = document.getElementById('cv');
-const cx = cv.getContext('2d');
 const mm = document.getElementById('mm');
 const mx2 = mm.getContext('2d');
-const DPR = Math.min(1.5, window.devicePixelRatio || 1);
-let VW = 0, VH = 0, SCALE = 1;
+let VW = 0, VH = 0;
+let ready3d = false;
 
 function resize() {
   VW = window.innerWidth; VH = window.innerHeight;
-  cv.width = VW * DPR; cv.height = VH * DPR;
-  cv.style.width = VW + 'px'; cv.style.height = VH + 'px';
-  SCALE = Math.min(1, Math.max(0.72, VW / 1200));
+  r3d.resize();
 }
 window.addEventListener('resize', resize);
 resize();
@@ -102,16 +101,16 @@ const walls = [];                // rects {x,y,w,h}
 function habWalls(h) {
   const { x, y, w, h: hh } = h.rect, g = h.gate, t = WALL_T;
   const side = (sx, sy, sw, sh, gated) => {
-    if (!gated) { walls.push({ x: sx, y: sy, w: sw, h: sh }); return; }
+    if (!gated) { walls.push({ x: sx, y: sy, w: sw, h: sh, hab: h.key }); return; }
     if (sw > sh) { // horizontal wall, gate in middle
       const gx = sx + sw / 2 - GATE_W / 2;
-      walls.push({ x: sx, y: sy, w: gx - sx, h: sh });
-      walls.push({ x: gx + GATE_W, y: sy, w: sx + sw - gx - GATE_W, h: sh });
+      walls.push({ x: sx, y: sy, w: gx - sx, h: sh, hab: h.key });
+      walls.push({ x: gx + GATE_W, y: sy, w: sx + sw - gx - GATE_W, h: sh, hab: h.key });
       h.gatePos = { x: sx + sw / 2, y: sy + sh / 2 };
     } else {
       const gy = sy + sh / 2 - GATE_W / 2;
-      walls.push({ x: sx, y: sy, w: sw, h: gy - sy });
-      walls.push({ x: sx, y: gy + GATE_W, w: sw, h: sy + sh - gy - GATE_W });
+      walls.push({ x: sx, y: sy, w: sw, h: gy - sy, hab: h.key });
+      walls.push({ x: sx, y: gy + GATE_W, w: sw, h: sy + sh - gy - GATE_W, hab: h.key });
       h.gatePos = { x: sx + sw / 2, y: sy + sh / 2 };
     }
   };
@@ -250,10 +249,12 @@ function placeById(id, silent) {
   const ci = G.carried.indexOf(id);
   if (ci >= 0) { G.carried.splice(ci, 1); if (G.sel >= G.carried.length) G.sel = Math.max(0, G.carried.length - 1); }
   G.placedBySp[s.sp]++; G.placedByHab[hab.key]++; G.placedTotal++;
+  if (ready3d) r3d.updateSign(s.sp, G.placedBySp[s.sp], sp.qty);
   // life-size display (representative cap of 5; counter shows true count)
   if (G.displays[s.sp].length < 5) {
+    // south-biased so standees don't visually spill over the pen behind them
     const d = { x: pen.x + 20 + Math.random() * (pen.w - 40),
-                y: pen.y + 30 + Math.random() * (pen.h - 44),
+                y: pen.y + pen.h * 0.42 + Math.random() * (pen.h * 0.58 - 42),
                 tx: 0, ty: 0, t: 1 + Math.random() * 3, mode: 'idle', born: silent ? 1 : 0 };
     d.tx = d.x; d.ty = d.y;
     G.displays[s.sp].push(d);
@@ -402,20 +403,15 @@ function buyUpgrade(key) {
   return true;
 }
 
-// --- particles / floats / pen flashes ---------------------------------------
-const parts = [], floats = [], penFlashes = [];
+// --- particles / floats / pen flashes (rendered by render3d) -----------------
 function burst(x, y, color, n) {
-  if (!G.settings.particles) return;
-  for (let i = 0; i < n; i++) {
-    const a = Math.random() * Math.PI * 2, v = 40 + Math.random() * 160;
-    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60,
-      life: 0.7 + Math.random() * 0.5, t: 0, color, r: 2 + Math.random() * 3 });
-  }
+  if (!G.settings.particles || !ready3d) return;
+  r3d.burst(x, y, color, n);
 }
 function addFloat(text, x, y, color) {
-  floats.push({ text, x, y, t: 0, color });
+  if (ready3d) r3d.addFloat(text, x, y, color);
 }
-function flashPen(pen, color) { penFlashes.push({ pen, color, t: 0 }); }
+function flashPen(pen, color) { if (ready3d) r3d.flashPen(pen, color); }
 
 // --- messages ----------------------------------------------------------------
 const msgsEl = document.getElementById('msgs');
@@ -453,13 +449,16 @@ window.addEventListener('wheel', e => {
 });
 cv.addEventListener('mousemove', e => {
   mouse.x = e.clientX; mouse.y = e.clientY;
-  mouse.wx = e.clientX / SCALE + cam.x; mouse.wy = e.clientY / SCALE + cam.y;
+  const gp = ready3d && r3d.groundPoint(e.clientX, e.clientY);
+  if (gp) { mouse.wx = gp.x; mouse.wy = gp.y; }
 });
 cv.addEventListener('mousedown', e => {
   unlock();
-  const wx = e.clientX / SCALE + cam.x, wy = e.clientY / SCALE + cam.y;
-  const s = nearestFieldSpawn(wx, wy, 30);
-  if (s && (s.x - G.player.x) ** 2 + (s.y - G.player.y) ** 2 < REACH * REACH) { pickup(s); return; }
+  const gp = ready3d && r3d.groundPoint(e.clientX, e.clientY);
+  if (gp) {
+    const s = nearestFieldSpawn(gp.x, gp.y, 34);
+    if (s && (s.x - G.player.x) ** 2 + (s.y - G.player.y) ** 2 < REACH * REACH) { pickup(s); return; }
+  }
   actionKey();
 });
 
@@ -515,14 +514,6 @@ function collide(p) {
   }
 }
 
-// --- camera ------------------------------------------------------------------
-const cam = { x: 0, y: 0 };
-function updateCam() {
-  const vw = VW / SCALE, vh = VH / SCALE;
-  cam.x = Math.max(0, Math.min(WORLD.w - vw, G.player.x - vw / 2));
-  cam.y = Math.max(0, Math.min(WORLD.h - vh, G.player.y - vh / 2));
-}
-
 // --- sim update --------------------------------------------------------------
 let lastHab = null;
 function update(dt) {
@@ -535,16 +526,24 @@ function update(dt) {
   if (keys['d'] || keys['arrowright']) ix += 1;
   if (touchState.joy) { ix = touchState.jx; iy = touchState.jy; }
   const mag = Math.hypot(ix, iy);
-  if (mag > 0.01) {
+  p.moving = mag > 0.01;
+  if (p.moving) {
     const sp = moveSpeed();
     p.x += ix / mag * Math.min(1, mag) * sp * dt;
     p.y += iy / mag * Math.min(1, mag) * sp * dt;
     if (ix) p.face = ix > 0 ? 1 : -1;
+    p.moveAngle = Math.atan2(ix, iy);
     collide(p);
   }
-  // trail for carried minis
+  // trail for carried minis (world positions of held animals live here too)
   G.trail.unshift({ x: p.x, y: p.y });
   if (G.trail.length > 60) G.trail.pop();
+  G.carriedPos = G.carried.map((id, i) => {
+    const t = G.trail[Math.min(G.trail.length - 1, (i + 1) * 7)] || p;
+    const s = G.spawns[id];
+    s.x = t.x; s.y = t.y;
+    return { x: t.x, y: t.y };
+  });
 
   // timer runs until the zoo is clean
   if (!G.complete) G.elapsed += dt;
@@ -577,11 +576,11 @@ function update(dt) {
   // tutorial step 1→2 transition (arrived at habitat)
   if (G.tut === 1 && G.tutTargetSp && hab && hab.key === G.tutTargetSp.hab) { G.tut = 2; ui.tut(); }
 
-  // life-size display wander (only for habitats near the viewport)
-  const vx0 = cam.x - 200, vy0 = cam.y - 200, vx1 = cam.x + VW / SCALE + 200, vy1 = cam.y + VH / SCALE + 200;
+  // life-size display wander (only for habitats near the player)
   for (const k of HAB_KEYS) {
     const r = HABITATS[k].rect;
-    if (r.x + r.w < vx0 || r.x > vx1 || r.y + r.h < vy0 || r.y > vy1) continue;
+    const cxh = r.x + r.w / 2, cyh = r.y + r.h / 2;
+    if ((cxh - p.x) ** 2 + (cyh - p.y) ** 2 > 1200 * 1200) continue;
     for (const s of HABITATS[k].species) {
       for (const d of G.displays[s.idx]) {
         d.born = Math.min(1, d.born + dt * 2.2);
@@ -590,7 +589,7 @@ function update(dt) {
           if (d.mode === 'idle' && Math.random() < 0.55) {
             const pen = penOf[s.idx];
             d.tx = pen.x + 18 + Math.random() * (pen.w - 36);
-            d.ty = pen.y + 30 + Math.random() * (pen.h - 44);
+            d.ty = pen.y + pen.h * 0.42 + Math.random() * (pen.h * 0.58 - 42);
             d.mode = 'walk';
           } else if (Math.random() < 0.18) { d.mode = 'sleep'; d.t = 3 + Math.random() * 4; continue; }
           else d.mode = 'idle';
@@ -605,354 +604,33 @@ function update(dt) {
     }
   }
 
-  // particles & floats
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const q = parts[i]; q.t += dt;
-    if (q.t > q.life) { parts.splice(i, 1); continue; }
-    q.vy += 220 * dt; q.x += q.vx * dt; q.y += q.vy * dt;
-  }
-  for (let i = floats.length - 1; i >= 0; i--) {
-    const f = floats[i]; f.t += dt;
-    if (f.t > 1.4) floats.splice(i, 1);
-  }
-  for (let i = penFlashes.length - 1; i >= 0; i--) {
-    penFlashes[i].t += dt;
-    if (penFlashes[i].t > 0.7) penFlashes.splice(i, 1);
-  }
-  updateCam();
 }
 
-// --- background (prerendered once per world) ---------------------------------
-let bg = null;
-function roundRect(c, x, y, w, h, r) {
-  c.beginPath();
-  c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
-  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
-}
-function shade(hex, f) {
-  const n = parseInt(hex.slice(1), 16);
-  const r = Math.max(0, Math.min(255, ((n >> 16) & 255) * f)),
-        g = Math.max(0, Math.min(255, ((n >> 8) & 255) * f)),
-        b = Math.max(0, Math.min(255, (n & 255) * f));
-  return `rgb(${r | 0},${g | 0},${b | 0})`;
-}
-function fitFont(c, text, maxW, px, bold) {
-  let s = px;
-  c.font = `${bold ? '700 ' : ''}${s}px "Segoe UI", sans-serif`;
-  while (s > 7 && c.measureText(text).width > maxW) {
-    s--; c.font = `${bold ? '700 ' : ''}${s}px "Segoe UI", sans-serif`;
-  }
-  if (c.measureText(text).width <= maxW) return text;
-  // still too wide at minimum size → ellipsize
-  while (text.length > 3 && c.measureText(text + '…').width > maxW) text = text.slice(0, -1);
-  return text + '…';
-}
-function renderBG() {
-  bg = document.createElement('canvas');
-  bg.width = WORLD.w; bg.height = WORLD.h;
-  const c = bg.getContext('2d');
-  const rng = mulberry32(G.seed ^ 0x9e3779b9);
-  // lawn
-  c.fillStyle = '#2f4a2c'; c.fillRect(0, 0, WORLD.w, WORLD.h);
-  c.fillStyle = '#335030';
-  for (let i = 0; i < 900; i++) {
-    c.fillRect(rng() * WORLD.w, rng() * WORLD.h, 3 + rng() * 5, 2 + rng() * 3);
-  }
-  // paths: entrance + gate connectors to the field
-  c.strokeStyle = '#8a7a58'; c.lineCap = 'round';
-  for (const k of HAB_KEYS) {
-    const h = HABITATS[k]; if (!h.gatePos) continue;
-    const a = Math.atan2(FIELD.y - h.gatePos.y, FIELD.x - h.gatePos.x);
-    c.lineWidth = 56;
-    c.beginPath(); c.moveTo(h.gatePos.x, h.gatePos.y);
-    c.lineTo(FIELD.x + Math.cos(a + Math.PI) * (FIELD.r - 30), FIELD.y + Math.sin(a + Math.PI) * (FIELD.r - 30));
-    c.stroke();
-  }
-  c.lineWidth = 64;
-  c.beginPath(); c.moveTo(SPAWN_POINT.x, WORLD.h - 40); c.lineTo(SPAWN_POINT.x, SPAWN_POINT.y - 100); c.stroke();
-  // central disaster field
-  c.fillStyle = '#c9b784';
-  c.beginPath(); c.arc(FIELD.x, FIELD.y, FIELD.r, 0, Math.PI * 2); c.fill();
-  c.strokeStyle = '#a5905c'; c.lineWidth = 10; c.stroke();
-  c.fillStyle = 'rgba(160,140,90,.5)';
-  for (let i = 0; i < 500; i++) {
-    const a = rng() * Math.PI * 2, d = Math.sqrt(rng()) * (FIELD.r - 14);
-    c.beginPath(); c.arc(FIELD.x + Math.cos(a) * d, FIELD.y + Math.sin(a) * d, 1.5 + rng() * 3.5, 0, Math.PI * 2); c.fill();
-  }
-  // entrance arch
-  c.font = '48px "Segoe UI Emoji", sans-serif'; c.textAlign = 'center';
-  c.fillText('\u{1F3A0}', SPAWN_POINT.x, WORLD.h - 60);
-  // deco
-  for (const d of G.deco) {
-    c.font = `${d.s}px "Segoe UI Emoji", sans-serif`;
-    c.fillText(d.e, d.x, d.y);
-  }
-  // habitats
-  for (const k of HAB_KEYS) {
-    const h = HABITATS[k], r = h.rect;
-    c.save();
-    roundRect(c, r.x, r.y, r.w, r.h, 18);
-    c.fillStyle = h.floor; c.fill();
-    c.strokeStyle = shade(h.floor, 0.6); c.lineWidth = 6; c.stroke();
-    // banner
-    c.fillStyle = 'rgba(0,0,0,.28)';
-    roundRect(c, r.x + 10, r.y + 8, r.w - 20, 34, 10); c.fill();
-    c.fillStyle = h.label; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.font = '700 22px "Segoe UI", sans-serif';
-    c.fillText(`${h.emoji}  ${h.name.toUpperCase()}`, r.x + r.w / 2, r.y + 26);
-    c.restore();
-  }
-  // pens
-  c.textBaseline = 'middle';
-  for (const pen of PENS) {
-    const h = pen.hab;
-    roundRect(c, pen.x, pen.y, pen.w, pen.h, 10);
-    c.fillStyle = h.pen; c.fill();
-    c.strokeStyle = h.penEdge; c.lineWidth = 2; c.stroke();
-    // tint chip + label
-    c.fillStyle = 'rgba(0,0,0,.30)';
-    roundRect(c, pen.x + 3, pen.y + 3, pen.w - 6, 20, 7); c.fill();
-    c.fillStyle = pen.sp.tint;
-    c.beginPath(); c.arc(pen.x + 13, pen.y + 13, 5, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#fff'; c.textAlign = 'left';
-    const nm = fitFont(c, pen.sp.name, pen.w - 68, 12, true);  // reserve room for the live counter
-    c.fillText(nm, pen.x + 22, pen.y + 14);
-    // faint species emoji watermark
-    c.globalAlpha = 0.16;
-    c.font = `${Math.min(pen.w, pen.h) * 0.5}px "Segoe UI Emoji", sans-serif`;
-    c.textAlign = 'center';
-    c.fillText(pen.sp.emoji, pen.x + pen.w / 2, pen.y + pen.h / 2 + 8);
-    c.globalAlpha = 1;
-  }
-  // walls (fences)
-  for (const w of walls) {
-    c.fillStyle = '#6b4a2e'; c.fillRect(w.x, w.y, w.w, w.h);
-    c.fillStyle = '#89623c';
-    if (w.w > w.h) for (let x = w.x + 8; x < w.x + w.w - 4; x += 26) c.fillRect(x, w.y + 2, 6, w.h - 4);
-    else for (let y = w.y + 8; y < w.y + w.h - 4; y += 26) c.fillRect(w.x + 2, y, w.w - 4, 6);
-  }
-  // props
-  for (const pr of G.props) {
-    c.save(); c.translate(pr.x, pr.y); c.rotate(pr.rot);
-    if (pr.kind === 'crate') {
-      c.fillStyle = '#8a6a3e'; c.fillRect(-pr.r, -pr.r, pr.r * 2, pr.r * 2);
-      c.strokeStyle = '#6b4f2c'; c.lineWidth = 3; c.strokeRect(-pr.r, -pr.r, pr.r * 2, pr.r * 2);
-      c.beginPath(); c.moveTo(-pr.r, -pr.r); c.lineTo(pr.r, pr.r); c.moveTo(pr.r, -pr.r); c.lineTo(-pr.r, pr.r); c.stroke();
-    } else if (pr.kind === 'rock') {
-      c.fillStyle = '#8f8d84';
-      c.beginPath(); c.ellipse(0, 0, pr.r, pr.r * 0.8, 0, 0, Math.PI * 2); c.fill();
-      c.fillStyle = '#a5a39a';
-      c.beginPath(); c.ellipse(-pr.r * 0.25, -pr.r * 0.3, pr.r * 0.5, pr.r * 0.35, 0, 0, Math.PI * 2); c.fill();
-    } else if (pr.kind === 'bench') {
-      c.fillStyle = '#7a5a34'; c.fillRect(-pr.r * 1.2, -pr.r * 0.45, pr.r * 2.4, pr.r * 0.9);
-      c.fillStyle = '#93704a';
-      c.fillRect(-pr.r * 1.2, -pr.r * 0.45, pr.r * 2.4, pr.r * 0.25);
-    } else if (pr.kind === 'planter') {
-      c.fillStyle = '#7a4a30';
-      c.beginPath(); c.arc(0, 0, pr.r, 0, Math.PI * 2); c.fill();
-      c.fillStyle = '#3f6b35';
-      c.beginPath(); c.arc(0, 0, pr.r * 0.72, 0, Math.PI * 2); c.fill();
-      c.fillStyle = '#e668a0';
-      for (let i = 0; i < 5; i++) {
-        const a = i / 5 * Math.PI * 2;
-        c.beginPath(); c.arc(Math.cos(a) * pr.r * 0.4, Math.sin(a) * pr.r * 0.4, 3.4, 0, Math.PI * 2); c.fill();
-      }
-    } else { // sign
-      c.fillStyle = '#6b4a2e'; c.fillRect(-3, -pr.r, 6, pr.r * 2);
-      c.fillStyle = '#c9a35e'; c.fillRect(-pr.r, -pr.r, pr.r * 2, pr.r * 0.9);
-    }
-    c.restore();
-  }
-}
-
-// --- rendering ---------------------------------------------------------------
+// --- per-frame view sync (render3d draws the world) --------------------------
 let simT = 0;
-function draw() {
-  const c = cx;
-  c.setTransform(DPR * SCALE, 0, 0, DPR * SCALE, -cam.x * DPR * SCALE, -cam.y * DPR * SCALE);
-  const vx0 = cam.x, vy0 = cam.y, vx1 = cam.x + VW / SCALE, vy1 = cam.y + VH / SCALE;
-  c.clearRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
-  if (bg) c.drawImage(bg, vx0, vy0, vx1 - vx0, vy1 - vy0, vx0, vy0, vx1 - vx0, vy1 - vy0);
-
-  // pen flashes + live counters + completion badges
-  c.textBaseline = 'middle';
-  for (const pen of PENS) {
-    if (pen.x + pen.w < vx0 || pen.x > vx1 || pen.y + pen.h < vy0 || pen.y > vy1) continue;
-    const done = G.placedBySp[pen.sp.idx] >= pen.sp.qty;
-    c.textAlign = 'right';
-    c.font = '700 12px "Segoe UI", sans-serif';
-    c.fillStyle = done ? '#9fe8a0' : '#ffffff';
-    c.fillText(`${G.placedBySp[pen.sp.idx]}/${pen.sp.qty}`, pen.x + pen.w - 7, pen.y + 13);
-    if (done) {
-      c.font = '14px "Segoe UI Emoji", sans-serif'; c.textAlign = 'left';
-      c.fillText('✅', pen.x + pen.w - 24, pen.y + pen.h - 12);
-    }
+function tutorialTarget() {
+  if (G.tut >= 3) return null;
+  if (G.tut === 0) {
+    const chick = G.spawns.find(s => s.st === 0 && SP[s.sp].key === 'chicken');
+    const target = chick || G.spawns.find(s => s.st === 0);
+    return target ? { x: target.x, y: target.y } : null;
   }
-  for (const f of penFlashes) {
-    c.globalAlpha = 0.5 * (1 - f.t / 0.7);
-    roundRect(c, f.pen.x, f.pen.y, f.pen.w, f.pen.h, 10);
-    c.fillStyle = f.color; c.fill();
-    c.globalAlpha = 1;
-  }
-
-  // tutorial pen pulse
-  if (G.tut === 2 && G.tutTargetSp) {
-    const pen = penOf[G.tutTargetSp.idx];
-    const pulse = 0.4 + 0.3 * Math.sin(simT * 5);
-    c.globalAlpha = pulse;
-    roundRect(c, pen.x - 4, pen.y - 4, pen.w + 8, pen.h + 8, 12);
-    c.strokeStyle = '#ffd75e'; c.lineWidth = 5; c.stroke();
-    c.globalAlpha = 1;
-  }
-
-  // whistle radius
+  if (!G.tutTargetSp) return null;
+  const hab = HABITATS[G.tutTargetSp.hab];
+  if (G.tut === 1) return hab.gatePos ? { x: hab.gatePos.x, y: hab.gatePos.y } : null;
+  const pen = penOf[G.tutTargetSp.idx];
+  return { x: pen.x + pen.w / 2, y: pen.y + pen.h / 2 };
+}
+function view(dt) {
   const wr = whistleR();
-  if (wr > 0 && G.carried.length < carryCap()) {
-    c.globalAlpha = 0.12 + 0.05 * Math.sin(simT * 3);
-    c.beginPath(); c.arc(G.player.x, G.player.y, wr, 0, Math.PI * 2);
-    c.fillStyle = '#ffd75e'; c.fill();
-    c.globalAlpha = 1;
-  }
-
-  // field collectibles (viewport only)
-  c.textAlign = 'center';
-  let hover = null, hoverD = 42 * 42;
   const nearP = nearestFieldSpawn(G.player.x, G.player.y, REACH);
-  for (const s of G.spawns) {
-    if (s.st !== 0) continue;
-    if (s.x < vx0 - 40 || s.x > vx1 + 40 || s.y < vy0 - 40 || s.y > vy1 + 40) continue;
-    const sp = SP[s.sp];
-    const bob = Math.sin(simT * 3 + s.id * 1.7) * 2.5;
-    // shadow + tinted plush disc + emoji
-    c.globalAlpha = 0.25;
-    c.beginPath(); c.ellipse(s.x, s.y + 9, 10, 4.5, 0, 0, Math.PI * 2);
-    c.fillStyle = '#000'; c.fill();
-    c.globalAlpha = 1;
-    c.beginPath(); c.arc(s.x, s.y - 2 + bob, 13, 0, Math.PI * 2);
-    c.fillStyle = sp.tint; c.globalAlpha = 0.9; c.fill(); c.globalAlpha = 1;
-    c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 1.6; c.stroke();
-    c.font = '17px "Segoe UI Emoji", sans-serif';
-    c.fillText(sp.emoji, s.x, s.y - 1 + bob);
-    // proximity highlight
-    if (s === nearP) {
-      c.globalAlpha = 0.65 + 0.3 * Math.sin(simT * 6);
-      c.beginPath(); c.arc(s.x, s.y - 2 + bob, 17, 0, Math.PI * 2);
-      c.strokeStyle = '#ffd75e'; c.lineWidth = 2.4; c.stroke();
-      c.globalAlpha = 1;
-    }
-    const md = (s.x - mouse.wx) ** 2 + (s.y - mouse.wy) ** 2;
-    if (md < hoverD) { hoverD = md; hover = s; }
-  }
+  const hover = nearestFieldSpawn(mouse.wx, mouse.wy, 30);
   ui.tip(hover);
-
-  // life-size display animals
-  for (const k of HAB_KEYS) {
-    const r = HABITATS[k].rect;
-    if (r.x + r.w < vx0 || r.x > vx1 || r.y + r.h < vy0 || r.y > vy1) continue;
-    for (const s of HABITATS[k].species) {
-      const size = (s.hab === 'butterfly' || s.key === 'leafant') ? 26 : 38;
-      for (const d of G.displays[s.idx]) {
-        const grow = 0.3 + 0.7 * d.born;
-        const wob = d.mode === 'walk' ? Math.abs(Math.sin(simT * 8 + d.x)) * 3 : 0;
-        c.globalAlpha = 0.25;
-        c.beginPath(); c.ellipse(d.x, d.y + size * 0.38, size * 0.4, size * 0.16, 0, 0, Math.PI * 2);
-        c.fillStyle = '#000'; c.fill();
-        c.globalAlpha = 1;
-        c.font = `${size * grow}px "Segoe UI Emoji", sans-serif`;
-        c.fillText(s.emoji, d.x, d.y - wob);
-        if (d.mode === 'sleep') {
-          c.font = '12px "Segoe UI", sans-serif';
-          c.fillStyle = '#dfe8ff';
-          c.fillText('z z', d.x + size * 0.5, d.y - size * 0.55 - Math.sin(simT * 2) * 2);
-        }
-        if (d.born < 1) { // transformation sparkle ring
-          c.globalAlpha = 1 - d.born;
-          c.beginPath(); c.arc(d.x, d.y - 6, size * (0.4 + d.born * 0.8), 0, Math.PI * 2);
-          c.strokeStyle = '#ffe9a0'; c.lineWidth = 3; c.stroke();
-          c.globalAlpha = 1;
-        }
-      }
-    }
-  }
-
-  // carried minis trailing the player
-  for (let i = 0; i < G.carried.length; i++) {
-    const t = G.trail[Math.min(G.trail.length - 1, (i + 1) * 7)] || G.player;
-    const s = G.spawns[G.carried[i]], sp = SP[s.sp];
-    const bob = Math.sin(simT * 5 + i * 2) * 2;
-    s.x = t.x; s.y = t.y;    // keep world pos in sync for drops/saves
-    c.beginPath(); c.arc(t.x, t.y - 6 + bob, 11, 0, Math.PI * 2);
-    c.fillStyle = sp.tint; c.globalAlpha = 0.92; c.fill(); c.globalAlpha = 1;
-    c.strokeStyle = i === G.sel ? '#ffd75e' : 'rgba(255,255,255,.7)';
-    c.lineWidth = i === G.sel ? 2.6 : 1.4; c.stroke();
-    c.font = '14px "Segoe UI Emoji", sans-serif';
-    c.fillText(sp.emoji, t.x, t.y - 5 + bob);
-  }
-
-  // player (drawn zookeeper — no emoji dependence)
-  const P = G.player;
-  c.globalAlpha = 0.3;
-  c.beginPath(); c.ellipse(P.x, P.y + 12, 13, 5.5, 0, 0, Math.PI * 2); c.fillStyle = '#000'; c.fill();
-  c.globalAlpha = 1;
-  c.beginPath(); c.arc(P.x, P.y, PLAYER.r, 0, Math.PI * 2);
-  c.fillStyle = '#4a7d52'; c.fill();
-  c.strokeStyle = '#2c4a32'; c.lineWidth = 2.5; c.stroke();
-  c.beginPath(); c.arc(P.x, P.y - 4, 8.5, 0, Math.PI * 2); c.fillStyle = '#f0c8a0'; c.fill();
-  c.fillStyle = '#3a5c40';
-  c.beginPath(); c.arc(P.x, P.y - 7, 8.6, Math.PI, 0); c.fill();
-  c.fillRect(P.x - 11, P.y - 8.5, 22, 3);
-  c.fillStyle = '#222';
-  c.beginPath(); c.arc(P.x + P.face * 3, P.y - 3.5, 1.4, 0, Math.PI * 2); c.fill();
-  c.beginPath(); c.arc(P.x + P.face * 7, P.y - 3.5, 1.4, 0, Math.PI * 2); c.fill();
-
-  // tutorial arrow
-  if (G.tut >= 0 && G.tut < 3) {
-    let tx = null, ty = null;
-    if (G.tut === 0) {
-      const chick = G.spawns.find(s => s.st === 0 && SP[s.sp].key === 'chicken');
-      const target = chick || G.spawns.find(s => s.st === 0);
-      if (target) { tx = target.x; ty = target.y; }
-    } else if (G.tutTargetSp) {
-      const hab = HABITATS[G.tutTargetSp.hab];
-      if (G.tut === 1) { tx = hab.gatePos.x; ty = hab.gatePos.y; }
-      else { const pen = penOf[G.tutTargetSp.idx]; tx = pen.x + pen.w / 2; ty = pen.y + pen.h / 2; }
-    }
-    if (tx !== null) {
-      const dx = tx - P.x, dy = ty - P.y, d = Math.hypot(dx, dy);
-      if (d > 90) {
-        const a = Math.atan2(dy, dx), ax = P.x + Math.cos(a) * 55, ay = P.y + Math.sin(a) * 55;
-        c.save(); c.translate(ax, ay); c.rotate(a);
-        c.globalAlpha = 0.7 + 0.3 * Math.sin(simT * 5);
-        c.fillStyle = '#ffd75e';
-        c.beginPath(); c.moveTo(14, 0); c.lineTo(-8, -9); c.lineTo(-4, 0); c.lineTo(-8, 9); c.closePath(); c.fill();
-        c.restore(); c.globalAlpha = 1;
-      }
-      c.globalAlpha = 0.5 + 0.3 * Math.sin(simT * 4);
-      c.beginPath(); c.arc(tx, ty, 26 + Math.sin(simT * 4) * 5, 0, Math.PI * 2);
-      c.strokeStyle = '#ffd75e'; c.lineWidth = 3.4; c.stroke();
-      c.globalAlpha = 1;
-    }
-  }
-
-  // particles
-  for (const q of parts) {
-    c.globalAlpha = 1 - q.t / q.life;
-    c.fillStyle = q.color;
-    c.fillRect(q.x - q.r / 2, q.y - q.r / 2, q.r, q.r);
-  }
-  c.globalAlpha = 1;
-  // floats
-  for (const f of floats) {
-    c.globalAlpha = Math.min(1, 2.5 * (1.4 - f.t));
-    c.font = '700 16px "Segoe UI", sans-serif';
-    c.fillStyle = f.color; c.textAlign = 'center';
-    c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 3;
-    c.strokeText(f.text, f.x, f.y - f.t * 34);
-    c.fillText(f.text, f.x, f.y - f.t * 34);
-  }
-  c.globalAlpha = 1;
-
-  drawMinimap();
+  r3d.frame({
+    G, simT, dt, nearSpawn: nearP, tutTarget: tutorialTarget(),
+    whistleRadius: wr, showWhistle: wr > 0 && G.carried.length < carryCap(),
+    carriedPos: G.carriedPos || [], moving: G.player.moving, moveAngle: G.player.moveAngle,
+  });
 }
 
 // --- minimap -----------------------------------------------------------------
@@ -1160,7 +838,8 @@ function newZoo() {
   G.placedTotal = 0; G.complete = false; G.elapsed = 0;
   G.displays = SP.map(() => []);
   G.player.x = SPAWN_POINT.x; G.player.y = SPAWN_POINT.y;
-  genWorld(); renderBG();
+  genWorld();
+  if (ready3d) { r3d.rebuildDynamic(G.props, G.deco); r3d.refreshAllSigns(G.placedBySp); }
   hide('ov-end');
   msg('A fresh disaster! 1,500 animals scattered again — good luck, Zookeeper! 🧹', 'gold');
   ui.zoo(); ui.carry(); ui.points();
@@ -1200,7 +879,7 @@ setInterval(() => {
   dt = Math.min(dt, 0.1);
   simT += dt;
   update(dt);
-  if (!document.hidden) draw();
+  if (!document.hidden && ready3d) { view(dt); drawMinimap(); }
 }, 1000 / 60);
 
 // live timer readout (the rest of ui.zoo only refreshes on placements)
@@ -1225,7 +904,7 @@ window.__ctz = {
       elapsed: Math.round(G.elapsed), errors: __ctzErrors.length,
     };
   },
-  tp(x, y) { G.player.x = x; G.player.y = y; updateCam(); },
+  tp(x, y) { G.player.x = x; G.player.y = y; },
   pickNearest() { return pickup(nearestFieldSpawn(G.player.x, G.player.y, REACH)); },
   place() { return tryPlaceSelected(false); },
   sweep(n = 50) {
@@ -1250,14 +929,10 @@ window.__ctz = {
   hardReset() { resetting = true; localStorage.removeItem(SAVE_KEY); location.reload(); },
   msg,
   shot(w = 1600, h = 900) {
-    // hidden Browser pane reports 0×0 — size the canvas explicitly, draw and
-    // read pixels in the SAME synchronous task (the toybox screenshot recipe)
-    VW = w; VH = h; SCALE = 1;
-    cv.width = w * DPR; cv.height = h * DPR;
-    updateCam(); draw();
-    const url = cv.toDataURL('image/png');
-    resize();
-    return url;
+    // hidden pane: the loop skips view() while hidden, so drive one frame here.
+    // dt=10 makes the camera lerp snap instead of easing over many frames.
+    view(10);
+    return r3d.shot(w, h);
   },
 };
 
@@ -1265,12 +940,17 @@ window.__ctz = {
 function boot() {
   const loaded = loadGame();
   if (!loaded) genWorld();
-  renderBG();
+  r3d.init(cv);
+  r3d.buildWorld({ WORLD, FIELD, SPAWN_POINT, HABITATS, HAB_KEYS, PENS, walls,
+                   props: G.props, deco: G.deco });
+  r3d.speciesAssets(SP);
+  r3d.refreshAllSigns(G.placedBySp);
+  ready3d = true;
+  resize();
   setupTouch();
   document.getElementById('btn-mute').textContent = G.settings.mute ? '🔇 Sound: Off' : '🔊 Sound: On';
   document.getElementById('btn-parts').textContent = G.settings.particles ? '✨ Particles: On' : '✨ Particles: Off';
   ui.zoo(); ui.points(); ui.carry(); ui.tut();
-  updateCam();
   if (!loaded) msg('🦁 Welcome, Zookeeper! The zoo needs you!', 'gold');
   else if (!G.complete && G.placedTotal > 0)
     msg(`Welcome back! ${(G.spawns.length - G.placedTotal).toLocaleString()} animals still need you.`, 'good');

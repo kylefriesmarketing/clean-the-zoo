@@ -84,6 +84,13 @@
     padding: 9px 18px; font-size: 15px; text-align: center; display: none; max-width: 86%; }
   #tut b { color: var(--gold); }
 
+  /* rising point popups (world-projected by render3d) */
+  #floats { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .float3d { position: absolute; transform: translate(-50%, -50%); font-weight: 700;
+    font-size: 16px; text-shadow: 0 2px 4px rgba(0,0,0,.7); white-space: nowrap;
+    animation: floatup 1.4s ease-out forwards; }
+  @keyframes floatup { to { transform: translate(-50%, -190%); opacity: 0; } }
+
   /* minimap */
   #mm { position: absolute; bottom: 12px; right: 12px; width: 158px; height: 158px;
     border-radius: 12px; border: 2px solid var(--panel-edge); background: #141c15;
@@ -171,6 +178,7 @@
   <div id="carry-hint"></div>
   <div id="carry"></div>
   <div id="tip"></div>
+  <div id="floats"></div>
   <canvas id="mm" width="316" height="316"></canvas>
 </div>
 

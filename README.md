@@ -1,8 +1,18 @@
-# 🦁 Clean the Zoo! — HTML build
+# 🦁 Clean the Zoo! — HTML build (3D)
 
 Browser build of the full **Clean the Zoo!** design brief (the 26-page PDF, v1.0).
 This is the playable proof of the whole design; the **Roblox port is the end goal**
 and this build is its reference implementation.
+
+**3D (2026-07-27):** the renderer is Three.js r160 (vendored in `lib/`) — a
+walkable 3D zoo with fenced walk-in habitats (translucent "glass" walls on the
+indoor houses), standee-style collectibles and life-size animals (per-species
+emoji canvas textures on instanced quads), a procedural zookeeper, follow camera
+with FIXED yaw (so standees never need billboarding), painted ground texture,
+live 3D counter signs per pen, floating habitat banners, and 3D particles.
+**The sim never changed**: it stays 2D `(x, y) → 3D (x, elevation, y)` in
+`js/main.js`; `js/render3d.js` is a pure view layer. All `__ctz` tests pass
+identically in 3D.
 
 **Run it:**
 ```
@@ -66,7 +76,8 @@ completion → end screen + best time, upgrade caps, whistle/wrangler live.
   assertion now console.errors on any overlap. Keep it.
 - **The beforeunload autosave resurrects wiped saves** — any reset must set the
   `resetting` flag first (the Reset button and `__ctz.hardReset` do).
-- The hidden Browser pane reports a 0×0 canvas; `__ctz.shot()` sizes + draws +
-  reads in one synchronous task (same trick as Age of Toys).
+- The hidden Browser pane reports a 0×0 canvas AND never runs `view()` — so
+  `__ctz.shot()` drives one frame with `dt=10` (snaps the camera lerp) before
+  rendering + reading pixels in one synchronous task (same trick as Age of Toys).
 - Newer emoji (🫎🪿🫏🪼, ZWJ polar bear) are pixel-probed at boot and swapped to
   fallbacks from `EMOJI_FALLBACK` when missing.
