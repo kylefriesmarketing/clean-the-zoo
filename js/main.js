@@ -225,6 +225,15 @@ function genWorld() {
   if (chick) { chick.x = SPAWN_POINT.x + 70; chick.y = SPAWN_POINT.y - 50; }
   G.phys = new FieldPhysics(G.spawns, G.props, FIELD);
   G.phys.rebuildGrid();
+  // landing knocks, throttled so a cascade can't machine-gun the speakers
+  let lastThud = 0;
+  G.phys.onLand = (x, y, speed) => {
+    const now = performance.now();
+    if (now - lastThud < 70) return;
+    if ((x - G.player.x) ** 2 + (y - G.player.y) ** 2 > 620 * 620) return;
+    lastThud = now;
+    sfx.thud();
+  };
   // decorative greenery outside the field (view-only, rng after spawns is fine)
   G.deco = [];
   for (let i = 0; i < 46; i++) {
@@ -614,9 +623,12 @@ function update(dt) {
   }
   // physics: the keeper ploughs a furrow through the toy pile
   if (G.phys) {
-    G.phys.update(dt, p.x, p.y, PLAYER.r);
+    const awake = G.phys.update(dt, p.x, p.y, PLAYER.r);
     G.gridT -= dt;
     if (G.gridT <= 0) { G.phys.rebuildGrid(); G.gridT = 0.5; }
+    // dry shuffle while actually pushing toys around
+    G.rustleT = (G.rustleT || 0) - dt;
+    if (awake > 3 && p.moving && G.rustleT <= 0) { sfx.rustle(); G.rustleT = 0.16; }
   }
 
   // trail for carried minis (world positions of held animals live here too)

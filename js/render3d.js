@@ -28,6 +28,7 @@ let tutCone = null, tutRing = null, tutOrbit = null;
 let wpRing = null, wpBeam = null, wpArrow = null;
 let flagPoleIM = null, flagClothIM = null;
 let sunLight = null;
+let playerLimbs = [], walkPhase = 0;
 let penSlabs = [];       // per pen: { mesh, base:Color }
 let signCtxs = [];       // per pen: { canvas, ctx, tex }
 const flashes = [];      // { idx, t }
@@ -45,6 +46,8 @@ const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quatern
 const _qIdent = new THREE.Quaternion(), _c = new THREE.Color(), _e = new THREE.Euler(),
       _q2 = new THREE.Quaternion();
 let clouds = [], waterMat = null, beams = [];
+let waterMats = [];                       // per-habitat water, for UV scrolling
+const grassTimeUniform = { value: 0 };    // shared with the grass vertex shader
 let motions = [];            // per-species motion class: fly | swim | hop | walk
 let heights = [], miniS = []; // per-species life height / collectible scale factor
 function easeOutBack(t) {
@@ -459,6 +462,7 @@ export function buildWorld(cfg) {
       metalness: watery ? 0.35 : 0.0,
       color: new THREE.Color(HABITATS[hk].pen).lerp(new THREE.Color(0xffffff), 0.28),
     });
+    if (watery) waterMats.push({ mat, map, nrm });   // scrolled each frame
     const n = HABITATS[hk].species.length;
     const im = new THREE.InstancedMesh(unitBox, mat, n);
     im.receiveShadow = true;
@@ -512,6 +516,83 @@ export function buildWorld(cfg) {
 
   // themed pen dressing (all instanced / shared, view-only flourish)
   buildPenDressing(unitBox);
+
+  // --- real 3D grass on the lawn -------------------------------------------
+  // ~9,000 instanced blades placed once on valid lawn ground, bending in the
+  // wind entirely in the vertex shader (zero CPU cost per frame).
+  {
+    const BH = 9;                                     // blade height
+    const blade = new THREE.ConeGeometry(1.15, BH, 3, 1, true);
+    blade.translate(0, BH / 2, 0);                    // pivot at the root
+    // ⚠️ white base: InstancedMesh instanceColor MULTIPLIES the material colour,
+    // so tinting both made the blades darker than the lawn they grow out of
+    const gmat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, roughness: 0.95, metalness: 0,
+      side: THREE.DoubleSide, envMapIntensity: 0.4 });
+    gmat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = grassTimeUniform;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', `#include <common>
+          uniform float uTime;`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          // bend proportionally to height, phase-offset by world position so the
+          // whole lawn ripples instead of swaying as one block
+          vec3 wp = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          float bend = smoothstep(0.0, 9.0, position.y);
+          float w = sin(uTime * 1.7 + wp.x * 0.018 + wp.z * 0.013)
+                  + 0.4 * sin(uTime * 3.1 + wp.x * 0.05);
+          transformed.x += w * bend * 2.0;
+          transformed.z += w * bend * 1.0;`);
+    };
+    // paths must stay bare — grass sprouting down the middle of the walkway
+    // looks wrong, so each candidate is tested against every gate path segment
+    const paths = [];
+    for (const hk of HAB_KEYS) {
+      const h = HABITATS[hk]; if (!h.gatePos) continue;
+      paths.push([h.gatePos.x, h.gatePos.y, cfg.FIELD.x, cfg.FIELD.y]);
+    }
+    paths.push([cfg.SPAWN_POINT.x, cfg.WORLD.h, cfg.SPAWN_POINT.x, cfg.SPAWN_POINT.y]);
+    const nearPath = (x, z) => {
+      for (const [ax, az, bx, bz] of paths) {
+        const vx = bx - ax, vz = bz - az;
+        const t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz)));
+        const px = ax + vx * t - x, pz = az + vz * t - z;
+        if (px * px + pz * pz < 40 * 40) return true;
+      }
+      return false;
+    };
+    // grown in TUFTS — uniform scatter reads as scattered spikes, clumps read
+    // as turf. ~5,000 tufts × 7 blades, only 3 triangles each.
+    const N = 35000, PER = 7;
+    const gim = new THREE.InstancedMesh(blade, gmat, N);
+    gim.castShadow = false; gim.receiveShadow = true;
+    let gi = 0;
+    for (let t = 0; t < N * 3 && gi < N; t++) {
+      const cxp = Math.random() * cfg.WORLD.w, czp = Math.random() * cfg.WORLD.h;
+      const dx = cxp - cfg.FIELD.x, dz = czp - cfg.FIELD.y;
+      if (dx * dx + dz * dz < (cfg.FIELD.r + 34) ** 2) continue;      // not on the mat
+      if (HAB_KEYS.some(k => { const r = HABITATS[k].rect;
+        return cxp > r.x - 26 && cxp < r.x + r.w + 26 && czp > r.y - 26 && czp < r.y + r.h + 26; })) continue;
+      if (nearPath(cxp, czp)) continue;
+      const hue = 0.24 + Math.random() * 0.05;
+      for (let b = 0; b < PER && gi < N; b++) {
+        const a = Math.random() * 6.283, rad = Math.random() * 9;
+        _p.set(cxp + Math.cos(a) * rad, 0, czp + Math.sin(a) * rad);
+        _e.set((Math.random() - 0.5) * 0.26, Math.random() * 6.283, (Math.random() - 0.5) * 0.26);
+        _q.setFromEuler(_e);
+        const sc = 0.75 + Math.random() * 0.7;
+        _s.set(sc, sc * (0.7 + Math.random() * 0.9), sc);
+        _m.compose(_p, _q, _s);
+        gim.setMatrixAt(gi, _m);
+        gim.setColorAt(gi, _c.setHSL(hue + (Math.random() - 0.5) * 0.02,
+                                     0.44 + Math.random() * 0.16,
+                                     0.34 + Math.random() * 0.13));
+        gi++;
+      }
+    }
+    gim.count = gi;
+    worldGroup.add(gim);
+  }
 
   // themed pair of landmarks flanking each habitat gate — so every entrance
   // is recognisable from across the lawn
@@ -868,18 +949,31 @@ function buildPlayer() {
   const eyeM = new THREE.MeshBasicMaterial({ color: 0x222222 });
   const e1 = new THREE.Mesh(eyeG, eyeM); e1.position.set(-3.2, 41, 8.2);
   const e2 = new THREE.Mesh(eyeG, eyeM); e2.position.set(3.2, 41, 8.2);
-  const footG = new THREE.BoxGeometry(6, 3.5, 9);
-  const f1 = new THREE.Mesh(footG, dark); f1.position.set(-5.5, 1.8, 1);
-  const f2 = new THREE.Mesh(footG, dark); f2.position.set(5.5, 1.8, 1);
-  playerGroup.add(body, head, brim, dome, e1, e2, f1, f2);
-  playerGroup.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  for (const s of [-1, 1]) {                  // arms + hands
-    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(3.2, 11, 4, 8), green);
-    arm.position.set(s * 13, 21, 1); arm.rotation.z = s * 0.4;
+  playerGroup.add(body, head, brim, dome, e1, e2);
+  // limbs live in pivot groups hinged at hip/shoulder so they can swing
+  playerLimbs = [];
+  for (const s of [-1, 1]) {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(s * 5.5, 11, 0);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(3.4, 6, 4, 8), green);
+    thigh.position.y = -4;
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(6, 3.5, 9), dark);
+    foot.position.set(0, -9.5, 1.5);
+    legPivot.add(thigh, foot);
+    playerGroup.add(legPivot);
+
+    const armPivot = new THREE.Group();
+    armPivot.position.set(s * 12, 26, 0);
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(3.2, 10, 4, 8), green);
+    arm.position.y = -6;
     const hand = new THREE.Mesh(new THREE.SphereGeometry(3.6, 10, 8), skin);
-    hand.position.set(s * 15.8, 13, 2.2);
-    playerGroup.add(arm, hand);
+    hand.position.set(0, -12.5, 1);
+    armPivot.add(arm, hand);
+    armPivot.rotation.z = s * 0.16;
+    playerGroup.add(armPivot);
+    playerLimbs.push({ leg: legPivot, arm: armPivot, side: s });
   }
+  playerGroup.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   for (const s of [-1, 1]) {   // arms + hands
     const arm = new THREE.Mesh(new THREE.CapsuleGeometry(3.2, 11, 4, 8), green);
     arm.position.set(s * 12.5, 21, 1); arm.rotation.z = s * 0.35;
@@ -1114,9 +1208,16 @@ export function frame(io) {
     sunLight.target.updateMatrixWorld();
   }
 
-  // player rig
-  const moving = !!(P.vx || P.vy || io.moving);
-  playerGroup.position.set(P.x, io.moving ? Math.abs(Math.sin(simT * 10)) * 2.6 : 0, P.y);
+  // player rig: a real walk cycle — legs and arms counter-swing, body rises on
+  // each step, and the whole thing eases back to a stand when you stop
+  walkPhase += dt * (io.moving ? 9.5 : 0);
+  const gait = io.moving ? 1 : 0;
+  for (const L of playerLimbs) {
+    const target = Math.sin(walkPhase + (L.side > 0 ? 0 : Math.PI)) * 0.62 * gait;
+    L.leg.rotation.x += (target - L.leg.rotation.x) * Math.min(1, dt * 14);
+    L.arm.rotation.x += (-target * 0.75 - L.arm.rotation.x) * Math.min(1, dt * 14);
+  }
+  playerGroup.position.set(P.x, io.moving ? Math.abs(Math.sin(walkPhase)) * 1.8 : 0, P.y);
   if (io.moveAngle !== null && io.moveAngle !== undefined) playerGroup.rotation.y = io.moveAngle;
   playerShadow.position.set(P.x, 0.6, P.y);
 
@@ -1287,8 +1388,14 @@ export function frame(io) {
     for (const im of touched) if (im.instanceColor) im.instanceColor.needsUpdate = true;
   }
 
-  // ambient world motion: water shimmer, drifting cloud shadows, light beams
+  // ambient world motion: wind, flowing water, drifting cloud shadows, beams
+  grassTimeUniform.value = simT;
   if (waterMat) waterMat.opacity = 0.5 + Math.sin(simT * 1.5) * 0.08;
+  // two normal layers drifting at different rates read as a moving surface
+  for (const w of waterMats) {
+    w.nrm.offset.set(simT * 0.026, simT * 0.017);
+    w.map.offset.set(Math.sin(simT * 0.22) * 0.02, simT * 0.008);
+  }
   for (const cl of clouds) {
     cl.position.x += cl.userData.v * dt;
     if (cl.position.x > 3200) cl.position.x = -200;

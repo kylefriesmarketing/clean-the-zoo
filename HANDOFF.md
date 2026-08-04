@@ -160,6 +160,20 @@ not final pixels; bright paint reads as blown-out white once PBR lights it.
 ⚠️ Stripe hoops made of torus rings **float off** a tapered barrel — that was
 tried and reverted. Stripes are flattened patches on the flanks/spine.
 
+**Living world layer:**
+- **3D grass**: ~35,000 instanced 3-triangle blades grown in TUFTS (≈5,000
+  clumps × 7). Bending happens entirely in the vertex shader via a shared
+  `uTime` uniform — zero CPU cost. ⚠️ two mistakes worth remembering: uniform
+  scatter reads as scattered *spikes* (tuft them), and **`instanceColor`
+  MULTIPLIES the material colour**, so a tinted material + tinted instances made
+  blades darker than the lawn — the base material must be white. Paths are kept
+  bare by distance-testing each tuft against every gate path segment.
+- **Water** scrolls two texture layers (colour + normal) at different rates.
+- **Walk cycle**: limbs live in pivot groups hinged at hip/shoulder; legs and
+  arms counter-swing off `walkPhase` and ease back to a stand when you stop.
+- **Physics audio**: `sfx.thud()` on landing (throttled 70 ms, and only within
+  620 units of the player) and `sfx.rustle()` while actually shoving toys.
+
 ## 6c. Physics (`js/physics.js`)
 
 A purpose-built solver for the 1,500 loose collectibles — no library. Everything

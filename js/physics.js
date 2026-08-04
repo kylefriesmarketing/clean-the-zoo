@@ -127,6 +127,7 @@ export class FieldPhysics {
         vx -= vx * AIRFRIC * dt; vz -= vz * AIRFRIC * dt;
         if (py <= 0) {                       // land
           py = 0;
+          if (vy < -90 && this.onLand) this.onLand(s.x, s.y, -vy);
           vy = vy < -40 ? -vy * REST : 0;
           vx *= 0.72; vz *= 0.72;
         }

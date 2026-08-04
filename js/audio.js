@@ -74,6 +74,11 @@ export const sfx = {
   denied()   { tone(160, 0.15, { type: 'square', vol: 0.06 }); },
   click()    { tone(880, 0.03, { type: 'triangle', vol: 0.08 }); },
   whistleUp(){ tone(900, 0.3, { type: 'sine', vol: 0.1, slide: 500 }); },
+  // physics: a soft wooden knock when a toy lands, and the dry shuffle of
+  // plastic animals being pushed aside as you wade through the pile
+  thud()     { tone(150 + Math.random() * 50, 0.09, { type: 'triangle', vol: 0.10, slide: -60 });
+               noise(0.05, { vol: 0.04, hp: 900 }); },
+  rustle()   { noise(0.13, { vol: 0.035, hp: 1600 }); },
 };
 
 // --- ambient beds (per-zone; switched by main on habitat change) -------------
