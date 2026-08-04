@@ -201,6 +201,29 @@ function normalFromCanvas(cv, strength = 2.2) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
+// neutral value-noise used as a world-space detail multiply (tiles seamlessly
+// because every blob is drawn wrapped across all four edges)
+let GRAIN = null;
+function grainTexture() {
+  if (GRAIN) return GRAIN;
+  const s = 256;
+  const cv = document.createElement('canvas'); cv.width = cv.height = s;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#808080'; c.fillRect(0, 0, s, s);
+  for (let i = 0; i < 2600; i++) {
+    const x = Math.random() * s, y = Math.random() * s;
+    const r = 1 + Math.random() * 5;
+    const v = Math.random() < 0.5 ? 0 : 255;
+    c.fillStyle = `rgba(${v},${v},${v},${0.05 + Math.random() * 0.16})`;
+    for (const [ox, oy] of [[0, 0], [s, 0], [-s, 0], [0, s], [0, -s]]) {
+      c.beginPath(); c.arc(x + ox, y + oy, r, 0, 6.283); c.fill();
+    }
+  }
+  GRAIN = new THREE.CanvasTexture(cv);
+  GRAIN.wrapS = GRAIN.wrapT = THREE.RepeatWrapping;
+  return GRAIN;
+}
+
 const SURF = {};
 function surface(kind) {
   if (SURF[kind]) return SURF[kind];
@@ -256,9 +279,12 @@ function paintGround() {
   const rng = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   // ⚠️ albedo, not final pixels: authored dark because PBR + sun + IBL adds a
   // lot of light on top. Bright paint here reads as blown-out white in game.
-  c.fillStyle = '#3d5f37'; c.fillRect(0, 0, S, S);
-  c.fillStyle = '#456b3e';
-  for (let i = 0; i < 1400; i++) c.fillRect(rng() * S, rng() * S, 2 + rng() * 4, 2 + rng() * 3);
+  c.fillStyle = '#44673c'; c.fillRect(0, 0, S, S);
+  for (let i = 0; i < 5200; i++) {                 // clumpy turf, not flat paint
+    const g = rng();
+    c.fillStyle = g < 0.4 ? '#3a5a33' : g < 0.75 ? '#4d7343' : '#587f49';
+    c.fillRect(rng() * S, rng() * S, 2 + rng() * 5, 2 + rng() * 4);
+  }
   // paths
   c.strokeStyle = '#6b5c40'; c.lineCap = 'round';
   for (const hk of HAB_KEYS) {
@@ -295,18 +321,35 @@ export function buildWorld(cfg) {
   worldGroup = new THREE.Group();
   const { WORLD, HABITATS, HAB_KEYS, PENS, walls } = cfg;
 
-  // ground: the painted layout map, with a tiling detail normal so grass and
-  // sand catch the sun instead of reading as flat paint
+  // ground: the painted layout map (which is only ~0.7 px per world unit, far
+  // too coarse for grain) multiplied by a HIGH-FREQUENCY world-space detail
+  // texture injected into the shader. That's what gives sand its grit and grass
+  // its blades without destroying the painted layout.
   const gt = paintGround();
   const detail = surface('grass').normalMap.clone();
   detail.needsUpdate = true;
   detail.wrapS = detail.wrapT = THREE.RepeatWrapping;
-  detail.repeat.set(56, 56);
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(WORLD.w, WORLD.h),
-    new THREE.MeshStandardMaterial({
-      map: gt, normalMap: detail, normalScale: new THREE.Vector2(0.55, 0.55),
-      roughness: 0.94, metalness: 0, envMapIntensity: 0.5 }));
+  detail.repeat.set(90, 90);
+  const grainTex = grainTexture();
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: gt, normalMap: detail, normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.96, metalness: 0, envMapIntensity: 0.5 });
+  groundMat.onBeforeCompile = (sh) => {
+    sh.uniforms.detailMap = { value: grainTex };
+    sh.uniforms.detailScale = { value: 0.055 };     // ~18 world units per tile
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vWorldXZ;')
+      .replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>',
+        '#include <common>\nuniform sampler2D detailMap;\nuniform float detailScale;\nvarying vec2 vWorldXZ;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec3 dtl = texture2D(detailMap, vWorldXZ * detailScale).rgb;
+        vec3 dtl2 = texture2D(detailMap, vWorldXZ * detailScale * 4.7).rgb;
+        diffuseColor.rgb *= (0.60 + 0.80 * dtl.r) * (0.80 + 0.40 * dtl2.r);`);
+  };
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(WORLD.w, WORLD.h), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(WORLD.w / 2, 0, WORLD.h / 2);
   ground.receiveShadow = true;
@@ -569,8 +612,12 @@ export function buildWorld(cfg) {
     c.fillText(`${h.emoji}  ${h.name.toUpperCase()}`, 256, 50);
     const banner = new THREE.Mesh(new THREE.PlaneGeometry(230, 43),
       new THREE.MeshBasicMaterial({ map: canvasTex(cv2), transparent: true }));
-    // hangs over the habitat's far (north) wall so it never occludes pen signs
-    banner.position.set(r.x + r.w / 2, 108, r.y + 24);
+    // ⚠️ hangs over the wall OPPOSITE the gate. Putting it on the north edge
+    // parked it right in your face on south-side habitats (pond/forest/butterfly),
+    // blocking the very entrance you walk toward.
+    const bx = h.gate === 'W' ? r.x + r.w - 24 : h.gate === 'E' ? r.x + 24 : r.x + r.w / 2;
+    const bz = h.gate === 'N' ? r.y + r.h - 20 : h.gate === 'S' ? r.y + 20 : r.y + r.h / 2;
+    banner.position.set(bx, 104, bz);
     banner.quaternion.copy(STANDEE_TILT);
     worldGroup.add(banner);
   }
@@ -1086,10 +1133,13 @@ export function frame(io) {
       const s = G.spawns[start + k];
       if (!s || s.st !== 0) continue;
       if (s.y > cullBack || s.y < cullFront || Math.abs(s.x - P.x) > cullSide) continue;
-      const bob = Math.abs(Math.sin(simT * 2.4 + s.id * 1.7)) * 2.0;
+      // physics height/spin when it's been shoved or tossed, idle bob when at rest
+      const py = s.py || 0;
+      const bob = py > 0.01 ? py : Math.abs(Math.sin(simT * 2.4 + s.id * 1.7)) * 2.0;
       _p.set(s.x, bob, s.y);
       _s.set(mk, mk, mk);
-      _e.set(0, (s.id * 2.399) % 6.283 - 3.14, 0);   // stable scattered facings
+      const tumble = py > 0.5 ? (s.spin || 0) : 0;
+      _e.set(tumble * 0.6, (s.id * 2.399) % 6.283 - 3.14 + (s.spin || 0), tumble * 0.35);
       _q.setFromEuler(_e);
       _m.compose(_p, _q, _s);
       mesh.setMatrixAt(n++, _m);

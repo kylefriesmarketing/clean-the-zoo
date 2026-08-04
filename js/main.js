@@ -12,6 +12,7 @@ import { sfx, setMuted, isMuted, unlock, ambience } from './audio.js';
 import * as r3d from './render3d.js';
 import { BADGES, missionsFor, loadMeta, saveMeta, onPlaced, onWrong, onZooClean,
          checkBadges, META_KEY } from './meta.js';
+import { FieldPhysics } from './physics.js';
 
 // --- error capture for verification ----------------------------------------
 window.__ctzErrors = [];
@@ -143,6 +144,8 @@ const G = {
   settings: { mute: false, particles: true, zoom: 1 },
   props: [], deco: [],
   wranglerCd: 0,
+  phys: null,           // FieldPhysics — built after genWorld
+  gridT: 0,
 };
 
 // lifetime meta (badges + daily missions) — its own storage key
@@ -220,6 +223,8 @@ function genWorld() {
   // tutorial guarantee: first Chicken spawn sits right beside the entrance
   const chick = G.spawns.find(s => SP[s.sp].key === 'chicken');
   if (chick) { chick.x = SPAWN_POINT.x + 70; chick.y = SPAWN_POINT.y - 50; }
+  G.phys = new FieldPhysics(G.spawns, G.props, FIELD);
+  G.phys.rebuildGrid();
   // decorative greenery outside the field (view-only, rng after spawns is fine)
   G.deco = [];
   for (let i = 0; i < 46; i++) {
@@ -346,6 +351,7 @@ function pickup(spawn) {
     return false;
   }
   spawn.st = 1;
+  spawn.py = 0; spawn.spin = 0;      // leaving the ground clears its physics state
   G.carried.push(spawn.id);
   G.sel = G.carried.length - 1;
   sfx.pop();
@@ -357,8 +363,11 @@ function dropSelected() {
   if (!G.carried.length) return;
   const id = G.carried.splice(G.sel, 1)[0];
   const s = G.spawns[id];
-  s.st = 0; s.x = G.player.x + (Math.random() - 0.5) * 30; s.y = G.player.y + 24;
-  if (!inField(s.x, s.y, 10)) { /* dropped outside field is fine — it stays where dropped */ }
+  s.st = 0;
+  s.x = G.player.x; s.y = G.player.y + 18;
+  // toss it forward and let it arc, bounce and roll to a stop
+  const a = (G.player.moveAngle ?? 0);
+  if (G.phys) G.phys.toss(id, Math.sin(a), Math.cos(a), 90 + Math.random() * 40);
   if (G.sel >= G.carried.length) G.sel = Math.max(0, G.carried.length - 1);
   sfx.drop(); ui.carry();
 }
@@ -603,6 +612,13 @@ function update(dt) {
     p.moveAngle = Math.atan2(ix, iy);
     collide(p);
   }
+  // physics: the keeper ploughs a furrow through the toy pile
+  if (G.phys) {
+    G.phys.update(dt, p.x, p.y, PLAYER.r);
+    G.gridT -= dt;
+    if (G.gridT <= 0) { G.phys.rebuildGrid(); G.gridT = 0.5; }
+  }
+
   // trail for carried minis (world positions of held animals live here too)
   G.trail.unshift({ x: p.x, y: p.y });
   if (G.trail.length > 60) G.trail.pop();

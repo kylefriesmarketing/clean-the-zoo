@@ -160,6 +160,25 @@ not final pixels; bright paint reads as blown-out white once PBR lights it.
 ⚠️ Stripe hoops made of torus rings **float off** a tapered barrel — that was
 tried and reverted. Stripes are flattened patches on the flanks/spine.
 
+## 6c. Physics (`js/physics.js`)
+
+A purpose-built solver for the 1,500 loose collectibles — no library. Everything
+is ASLEEP by default and costs nothing; objects wake when the keeper wades into
+them, when a neighbour shoves them, or when one is tossed, then integrate
+velocity + gravity, collide with props / the field rim / each other (coarse
+spatial hash rebuilt 2×/s), and sleep again once settled.
+- Positions live on the spawn objects (`s.x`, `s.y`, plus `s.py` height and
+  `s.spin`), so pickup/render code needed no changes. `py > 0` overrides the
+  idle bob in the renderer and drives the tumble rotation.
+- **Wade power is tuned by measurement**: `20 + moved*10` gives ~20-unit average
+  nudges. The first version (`46 + moved*26`) flung toys 77 units from a
+  brush-past — a nudge must read as a nudge.
+- ⚠️ Movement over **60 units in one frame is treated as a teleport** and skipped,
+  or `__ctz.tp()` (and any respawn) would fling the whole pile across the field.
+- ⚠️ Loose positions are NOT saved (the save stores the seed + placed ids), so a
+  reload re-scatters the pile to its seeded layout. Same as the whistle magnet;
+  acceptable, but know it before "fixing" it.
+
 ## 7. ⚠️ THE TRAPS (each cost real debugging — do not relearn)
 
 1. **Habitat rects must NEVER overlap.** A Farm/Forest overlap once put the Goose pen
