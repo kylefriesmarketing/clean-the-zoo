@@ -74,25 +74,46 @@ function bake(parts, h, norm) {
 // ---------------------------------------------------------------------------
 // BODY PLANS (authored ~unit scale; bake() renormalizes, so proportions rule)
 function quad(a, C, o = {}) {
-  const lh = o.lh ?? 0.30, br = o.br ?? 0.21, bl = o.bl ?? 0.48, hr = o.hr ?? 0.26;
-  const by = lh + br * 0.85;
-  const hy = by + br * 0.30 + (o.neck ?? 0.04) + hr * 0.35;
-  const hz = bl * 0.52 + hr * 0.45;
-  a.add(CA(br, bl), C[0], 0, by, 0, Math.PI / 2, 0, 0, 1, o.wide ?? 1, 1);
-  if (o.belly) a.add(S(br * 0.86), C[1], 0, by - br * 0.28, 0, 0, 0, 0, 1.15, 0.8, bl / br * 0.8);
+  // ANATOMY: real quadrupeds carry a head about 0.8× the old chibi size on a
+  // barrel that swells at the ribs and tucks at the loin, over two-segment
+  // tapered legs with shoulder/haunch masses. Not a capsule on four pegs.
+  const lh = o.lh ?? 0.30, br = o.br ?? 0.21, bl = o.bl ?? 0.48;
+  const hr = (o.hr ?? 0.26) * 0.82;
+  const by = lh + br * 0.92;
+  const hy = by + br * 0.34 + (o.neck ?? 0.04) + hr * 0.30;
+  const hz = bl * 0.56 + hr * 0.52;
+  const wide = o.wide ?? 1;
+  a.add(CA(br, bl * 0.86), C[0], 0, by, 0, Math.PI / 2, 0, 0, 1, wide, 1);
+  a.add(S(br * 1.05), C[0], 0, by + br * 0.04, bl * 0.30, 0, 0, 0, wide, 1.0, 0.92);   // ribcage
+  a.add(S(br * 0.88), C[0], 0, by - br * 0.02, -bl * 0.34, 0, 0, 0, wide * 0.95, 0.92, 1); // loin
+  if (o.belly) a.add(S(br * 0.86), C[1], 0, by - br * 0.30, 0, 0, 0, 0, 1.12, 0.82, bl / br * 0.8);
   const lr = br * (o.lr ?? 0.30);
-  for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]])
-    a.add(CY(lr, lr * 0.9, lh), C[0], sx * br * 0.62, lh / 2, sz * bl * 0.42);
-  if (o.neck > 0.12) a.add(CY(hr * 0.55, hr * 0.75, o.neck + br), C[0], 0, (by + hy) / 2, hz * 0.72, 0.5, 0, 0);
+  for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    const px = sx * br * 0.60 * wide, pz = sz * bl * 0.44;
+    a.add(S(br * (sz > 0 ? 0.44 : 0.50)), C[0], px * 0.92, by - br * 0.18, pz, 0, 0, 0, 0.78, 1, 1);
+    a.add(CY(lr * 1.14, lr * 0.84, lh * 0.56), C[0], px, lh * 0.72, pz, 0, 0, sx * 0.05);
+    a.add(CY(lr * 0.80, lr * 0.64, lh * 0.56), C[0], px + sx * lr * 0.16, lh * 0.27, pz, 0, 0, sx * 0.10);
+    a.add(CY(lr * 0.84, lr * 0.92, lh * 0.14), o.footC ?? C[0], px + sx * lr * 0.28, lh * 0.07, pz);
+  }
+  if (o.neck > 0.12) a.add(CY(hr * 0.55, hr * 0.78, o.neck + br), C[0], 0, (by + hy) / 2, hz * 0.72, 0.5, 0, 0);
+  else a.add(CY(hr * 0.62, hr * 0.80, br * 0.7), C[0], 0, by + br * 0.30, hz * 0.62, 0.62, 0, 0);  // withers
   const hc = o.headC ?? C[0];
-  a.add(S(hr), hc, 0, hy, hz);
+  // skull: narrower than tall, tapering forward — not a ball
+  a.add(S(hr), hc, 0, hy, hz, 0, 0, 0, 0.86, 0.94, 1.06);
+  a.add(S(hr * 0.72), hc, 0, hy + hr * 0.16, hz - hr * 0.30, 0, 0, 0, 0.92, 0.86, 0.9); // cranium
   if (o.snout !== 0) {
     const sn = o.snout ?? 0.5;
-    a.add(S(hr * 0.55), o.snoutC ?? C[1], 0, hy - hr * 0.22, hz + hr * (0.55 + sn * 0.45), 0, 0, 0, 1, 0.8, 0.7 + sn);
+    // tapered muzzle: bridge + nose pad
+    a.add(CY(hr * 0.30, hr * 0.50, hr * (0.55 + sn * 0.75)), o.snoutC ?? C[1],
+          0, hy - hr * 0.20, hz + hr * (0.45 + sn * 0.30), 1.42, 0, 0);
+    a.add(S(hr * 0.26), o.noseC ?? 0x2a2224,
+          0, hy - hr * 0.24, hz + hr * (0.72 + sn * 0.78), 0, 0, 0, 1, 0.82, 0.7);
   }
-  // eyes
-  a.add(S(hr * 0.13), 0x201a18, -hr * 0.42, hy + hr * 0.22, hz + hr * 0.78);
-  a.add(S(hr * 0.13), 0x201a18, hr * 0.42, hy + hr * 0.22, hz + hr * 0.78);
+  // eyes: set on the sides of the skull, with a bright catchlight sphere
+  for (const s of [-1, 1]) {
+    a.add(S(hr * 0.155), 0x1a1416, s * hr * 0.60, hy + hr * 0.20, hz + hr * 0.52);
+    a.add(S(hr * 0.055), 0xf4f4f0, s * hr * 0.66, hy + hr * 0.27, hz + hr * 0.60);
+  }
   // ears
   const ear = o.ear ?? 'point', es = o.es ?? 1;
   if (ear === 'point') for (const s of [-1, 1])
@@ -123,15 +144,29 @@ function quad(a, C, o = {}) {
     a.add(CY(hr * 0.06, hr * 0.09, hr * 0.6), o.hornC ?? 0xb59a72, s * hr * 0.75, hy + hr * 1.35, hz - hr * 0.1, 0, 0, s * 1.25);
   }
   if (horns === 'nose') a.add(CO(hr * 0.28, hr * 0.75), o.hornC ?? 0xd8cfc0, 0, hy + hr * 0.05, hz + hr * 0.95, 1.15, 0, 0);
-  if (o.mane) a.add(TO(hr * 1.02, hr * 0.42), o.maneC ?? C[2], 0, hy, hz - hr * 0.12, 0.12, 0, 0);
+  if (o.mane) {                       // ruff of fur behind the jaw, not a hoop
+    a.add(TO(hr * 0.94, hr * 0.26), o.maneC ?? C[2], 0, hy, hz - hr * 0.34, 0.16, 0, 0);
+    a.add(S(hr * 0.78), o.maneC ?? C[2], 0, hy - hr * 0.10, hz - hr * 0.62, 0, 0, 0, 1.1, 1.05, 0.7);
+  }
   if (o.trunk) {
     a.add(CY(hr * 0.22, hr * 0.30, hr * 1.5), C[0], 0, hy - hr * 0.85, hz + hr * 0.65, 0.45, 0, 0);
     a.add(CY(hr * 0.18, hr * 0.22, hr * 0.7), C[0], 0, hy - hr * 1.55, hz + hr * 0.9, -0.3, 0, 0);
   }
   if (o.tusks) for (const s of [-1, 1])
     a.add(CO(hr * 0.10, hr * 0.55), 0xf0ead8, s * hr * 0.34, hy - hr * 0.55, hz + hr * 0.65, 2.6, 0, 0);
-  if (o.rings) for (let i = 0; i < o.rings; i++)
-    a.add(TO(br * 1.005, br * 0.09), o.ringC ?? 0x2a2a2e, 0, by, (i - (o.rings - 1) / 2) * (bl * 0.42), 0, 0, 0);
+  // stripes: flattened patches laid ON the flanks and spine. (Torus hoops were
+  // tried and float off the tapered barrel — don't go back to them.)
+  if (o.rings) {
+    const nb = o.rings * 2 + 1;
+    for (let i = 0; i < nb; i++) {
+      const t = (i - (nb - 1) / 2) * (bl * 0.26);
+      const rz = 1 - Math.min(0.55, Math.abs(t) / (bl * 1.15));   // taper toward the ends
+      for (const s of [-1, 1])
+        a.add(S(br * 0.42 * rz), o.ringC ?? 0x2a2a2e, s * br * 0.90 * wide, by + br * 0.02, t,
+              0, 0, 0, 0.22, 1.5, 0.34);
+      a.add(S(br * 0.40 * rz), o.ringC ?? 0x2a2a2e, 0, by + br * 0.92, t, 0, 0, 0, 1.3, 0.22, 0.34);
+    }
+  }
   if (o.patches) for (const [px, py2, pz, pr] of [[0.5, 0.7, 0.15, 0.5], [-0.55, 0.55, -0.25, 0.42], [0.2, 0.8, -0.45, 0.38]])
     a.add(S(br * pr), o.patchC ?? 0x2e2e32, px * br, by + py2 * br, pz * bl, 0, 0, 0, 1, 0.55, 1);
   if (o.spots) for (const [px, py2, pz] of [[0.6, 0.6, 0.2], [-0.6, 0.5, 0], [0.4, 0.75, -0.3], [-0.45, 0.7, 0.35], [0.1, 0.85, -0.1]])
@@ -150,20 +185,31 @@ function quad(a, C, o = {}) {
 function bird(a, C, o = {}) {
   const br = o.br ?? 0.26, lh = o.lh ?? 0.18, neck = o.neck ?? 0;
   const by = lh + br * 0.9;
-  a.add(S(br), C[0], 0, by, 0, 0.25, 0, 0, 0.85, 1, 1.1);
-  if (o.belly) a.add(S(br * 0.8), C[1], 0, by - br * 0.1, br * 0.28, 0, 0, 0, 0.8, 0.9, 0.75);
-  for (const s of [-1, 1]) {   // folded wings
-    a.add(S(br * 0.55), o.wingC ?? C[2] ?? C[0], s * br * 0.72, by + br * 0.1, -br * 0.1, 0, 0, 0, 0.35, 0.75, 1.0);
-    a.add(CY(br * 0.06, br * 0.05, lh + br * 0.2), o.legC ?? 0xd9a03a, s * br * 0.3, lh / 2, br * 0.1);
+  // teardrop body: deep breast, tapering to the tail
+  a.add(S(br), C[0], 0, by, 0, 0.25, 0, 0, 0.82, 1, 1.12);
+  a.add(S(br * 0.82), C[0], 0, by + br * 0.06, br * 0.42, 0, 0, 0, 0.86, 0.95, 0.8);   // breast
+  if (o.belly) a.add(S(br * 0.78), C[1], 0, by - br * 0.12, br * 0.30, 0, 0, 0, 0.8, 0.88, 0.78);
+  for (const s of [-1, 1]) {
+    // folded wing with a visible primary-feather edge
+    a.add(S(br * 0.56), o.wingC ?? C[2] ?? C[0], s * br * 0.70, by + br * 0.10, -br * 0.06, 0, 0, 0, 0.30, 0.72, 1.02);
+    a.add(CO(br * 0.20, br * 0.72), o.wingC ?? C[2] ?? C[0], s * br * 0.60, by - br * 0.05, -br * 0.62, -1.35, 0, s * 0.16);
+    // two-segment leg: feathered thigh, scaly shank, splayed foot
+    a.add(CY(br * 0.13, br * 0.10, lh * 0.5 + br * 0.1), C[0], s * br * 0.30, lh * 0.76, br * 0.06);
+    a.add(CY(br * 0.065, br * 0.055, lh * 0.62), o.legC ?? 0xd9a03a, s * br * 0.30, lh * 0.34, br * 0.08);
+    for (let t = -1; t <= 1; t++)
+      a.add(CY(br * 0.03, br * 0.02, br * 0.30), o.legC ?? 0xd9a03a,
+            s * br * 0.30 + t * br * 0.07, lh * 0.03, br * 0.20, 1.45, t * 0.4, 0);
   }
-  const hr = br * (o.hr ?? 0.62);
+  const hr = br * (o.hr ?? 0.62) * 0.9;
   const hy = by + br * 0.6 + neck + hr * 0.4, hz = br * 0.55 + (neck ? br * 0.2 : 0);
   if (neck) a.add(CY(hr * 0.42, hr * 0.6, neck + br * 0.7), o.neckC ?? C[0], 0, (by + hy) / 2, hz * 0.7, 0.35, 0, 0);
   a.add(S(hr), o.headC ?? C[0], 0, hy, hz);
   a.add(CO(hr * 0.30, hr * (o.beak ?? 0.7)), o.beakC ?? 0xe8a03a, 0, hy - hr * 0.05, hz + hr * (0.9 + (o.beak ?? 0.7) * 0.4), 1.35, 0, 0);
   if (o.beakTip) a.add(CO(hr * 0.17, hr * 0.32), o.beakTip, 0, hy - hr * 0.09, hz + hr * (0.9 + (o.beak ?? 0.7) * 0.82), 1.35, 0, 0);
-  a.add(S(hr * 0.15), 0x201a18, -hr * 0.45, hy + hr * 0.25, hz + hr * 0.62);
-  a.add(S(hr * 0.15), 0x201a18, hr * 0.45, hy + hr * 0.25, hz + hr * 0.62);
+  for (const s of [-1, 1]) {
+    a.add(S(hr * 0.16), 0x1a1416, s * hr * 0.55, hy + hr * 0.22, hz + hr * 0.50);
+    a.add(S(hr * 0.055), 0xf4f4f0, s * hr * 0.60, hy + hr * 0.29, hz + hr * 0.58);
+  }
   if (o.fan) for (let i = -2; i <= 2; i++)   // tail fan
     a.add(B(br * 0.22, br * 0.05, br * 0.9), o.fanC ?? C[2] ?? C[0], i * br * 0.2, by + br * 0.35, -br * (0.85 + Math.abs(i) * 0.02), -0.75, i * 0.25, 0);
   else a.add(B(br * 0.4, br * 0.08, br * 0.6), C[0], 0, by + br * 0.15, -br * 0.85, -0.5, 0, 0);
@@ -212,7 +258,15 @@ function owl(a, C, o = {}) {
 
 function fish(a, C, o = {}) {
   const br = o.br ?? 0.30, y = o.y ?? 0.42;
+  // fusiform body: widest a third back, tapering to a narrow caudal peduncle
   a.add(S(br), C[0], 0, y, 0, 0, 0, 0, 0.45 * (o.fat ?? 1), 0.9 * (o.tall ?? 1), 1.25 * (o.len ?? 1));
+  a.add(S(br * 0.86), C[0], 0, y + br * 0.04, br * 0.42 * (o.len ?? 1), 0, 0, 0,
+        0.44 * (o.fat ?? 1), 0.86 * (o.tall ?? 1), 0.72 * (o.len ?? 1));
+  a.add(CY(br * 0.30, br * 0.16, br * 0.55 * (o.len ?? 1)), C[0], 0, y, -br * 1.02 * (o.len ?? 1), 1.57, 0, 0,
+        0.5 * (o.fat ?? 1), 1, 1);
+  // gill plate
+  a.add(S(br * 0.62), o.finC ?? C[1] ?? C[0], 0, y, br * 0.62 * (o.len ?? 1), 0, 0, 0,
+        0.47 * (o.fat ?? 1), 0.72 * (o.tall ?? 1), 0.10);
   // caudal fin
   a.add(CO(br * 0.5, br * 0.7), o.finC ?? C[2] ?? C[0], 0, y, -br * (1.35 * (o.len ?? 1)), 1.05, 0, 0, 0.18, 1.2, 1);
   // dorsal

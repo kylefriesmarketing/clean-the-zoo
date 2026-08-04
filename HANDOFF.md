@@ -127,6 +127,39 @@ progress. Lifetime points after a full clean from zero = 24,500 (+ any test `giv
 - **Perf**: walls/pen frames/slabs/posts/dressing all InstancedMesh (~5 draws instead of
   ~700 meshes). Pen flash = per-instance color lerp on the slab InstancedMesh.
 
+## 6b. The realism pipeline (2026-07-29)
+
+Art direction is **stylised realism**, not photoreal — everything is built from
+primitives, so anatomy/materials/lighting can be convincing but never photographic.
+True photorealism needs sculpted or scanned meshes (Higgsfield `image_to_3d` is
+~30cr per model ⇒ ~3,600cr for 120 species, plus rig/LOD work). Say so plainly
+rather than over-promising.
+
+What the renderer does now:
+- **PBR + IBL**: `MeshStandardMaterial` everywhere, ACES filmic tone mapping,
+  sRGB output, and a PMREM environment generated from a custom gradient **sky
+  dome shader** (zenith/horizon/ground + a sun glow lobe). The env map is what
+  makes materials read as lit-by-a-world.
+- **Real shadow maps**: one directional key light, 2048², PCF soft. Its ortho
+  shadow camera **follows the player** (±620 units) — a world-sized box would be
+  mush. Blob shadows survive at low opacity purely as contact darkening.
+- **Procedural surfaces**: `surface(kind)` builds a tiling colour canvas AND a
+  Sobel-derived **normal map** (grass/sand/dirt/ice/straw/water/stone/jungle/
+  snow/bark). Pen floors are one textured InstancedMesh **per habitat** so each
+  enclosure has a real material (water is glossy + metallic-ish, ice smooth,
+  straw rough).
+- **Anatomy**: the quad/bird/fish plans build ribcage + loin masses, two-segment
+  tapered legs with shoulder/haunch masses and feet, tapered muzzles with nose
+  pads, side-set eyes with catchlights, and stripe patches laid on the flanks.
+
+⚠️ **Exposure is the whole ball game.** Sun 1.75 + hemi 0.30 + envMapIntensity
+~0.55 + `toneMappingExposure 0.78`. At 1.05 exposure the sand blew out to white.
+And ground/pen albedo canvases are authored DARK on purpose — they are albedo,
+not final pixels; bright paint reads as blown-out white once PBR lights it.
+
+⚠️ Stripe hoops made of torus rings **float off** a tapered barrel — that was
+tried and reverted. Stripes are flattened patches on the flanks/spine.
+
 ## 7. ⚠️ THE TRAPS (each cost real debugging — do not relearn)
 
 1. **Habitat rects must NEVER overlap.** A Farm/Forest overlap once put the Goose pen
