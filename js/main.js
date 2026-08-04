@@ -141,7 +141,7 @@ const G = {
   elapsed: 0, best: null,
   complete: false,
   tut: 0, tutTargetSp: null,     // 0..3 steps, 4 = done
-  settings: { mute: false, particles: true, zoom: 1 },
+  settings: { mute: false, particles: true, zoom: 1, quality: null },
   props: [], deco: [],
   wranglerCd: 0,
   phys: null,           // FieldPhysics — built after genWorld
@@ -934,6 +934,10 @@ const ui = {
       list.appendChild(row);
     }
   },
+  qualityLabel() {
+    const b = document.getElementById('btn-quality');
+    if (b) b.textContent = `🎚️ Graphics: ${r3d.QUALITY[G.settings.quality]?.label || 'High'}`;
+  },
   awardsDot() {
     const ms = missionsFor(META.day);
     const any = ms.some((m, i) => !META.claimed[i] && META.prog[i] >= m.goal);
@@ -1028,6 +1032,11 @@ function newZoo() {
   genWorld();
   if (ready3d) { r3d.rebuildDynamic(G.props, G.deco); r3d.refreshAllSigns(G.placedBySp); }
   hide('ov-end');
+  // the disaster happens in front of you: toys burst out of the toy chest
+  if (G.phys) {
+    const chest = G.props.find(p => p.kind === 'chest');
+    if (chest) { G.phys.spill(chest.x, chest.y); sfx.drop(); }
+  }
   msg('A fresh disaster! 1,500 animals scattered again — good luck, Zookeeper! 🧹', 'gold');
   ui.zoo(); ui.carry(); ui.points();
   saveGame();
@@ -1050,6 +1059,16 @@ document.getElementById('btn-parts').addEventListener('click', e => {
   G.settings.particles = !G.settings.particles;
   e.target.textContent = G.settings.particles ? '✨ Particles: On' : '✨ Particles: Off';
   saveGame();
+});
+document.getElementById('btn-quality').addEventListener('click', () => {
+  const order = ['low', 'med', 'high'];
+  const next = order[(order.indexOf(G.settings.quality) + 1) % 3];
+  G.settings.quality = next;
+  saveGame();
+  // grass density and shadow-map size are baked when the world is built, so the
+  // only honest way to apply a change is a reload
+  if (confirm(`Graphics set to ${r3d.QUALITY[next].label}. Reload now to apply?`)) location.reload();
+  else ui.qualityLabel();
 });
 document.getElementById('btn-reset').addEventListener('click', () => {
   if (confirm('Wipe your save (points, upgrades, progress, badges) and start over?')) {
@@ -1144,6 +1163,9 @@ window.__ctz = {
 function boot() {
   const loaded = loadGame();
   if (!loaded) genWorld();
+  // graphics quality: remembered choice, else auto-detected from the device
+  if (!G.settings.quality) G.settings.quality = r3d.autoQuality();
+  r3d.setQuality(G.settings.quality);
   r3d.init(cv);
   r3d.buildWorld({ WORLD, FIELD, SPAWN_POINT, HABITATS, HAB_KEYS, PENS, walls,
                    props: G.props, deco: G.deco });
@@ -1155,7 +1177,7 @@ function boot() {
   setupTouch();
   document.getElementById('btn-mute').textContent = G.settings.mute ? '🔇 Sound: Off' : '🔊 Sound: On';
   document.getElementById('btn-parts').textContent = G.settings.particles ? '✨ Particles: On' : '✨ Particles: Off';
-  ui.zoo(); ui.points(); ui.carry(); ui.tut(); ui.awardsDot();
+  ui.zoo(); ui.points(); ui.carry(); ui.tut(); ui.awardsDot(); ui.qualityLabel();
   metaEvents(checkBadges(META, metaCtx()));   // catch badges earned by restored progress
   show('ov-title');
   document.getElementById('btn-enter').addEventListener('click', () => {

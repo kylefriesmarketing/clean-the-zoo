@@ -84,6 +84,28 @@ export class FieldPhysics {
     this.wake(id);
   }
 
+  // the disaster itself: toys erupt out of the tipped-over chest
+  spill(cx, cz, radius = 320) {
+    let n = 0;
+    for (const s of this.spawns) {
+      if (s.st !== 0) continue;
+      const dx = s.x - cx, dz = s.y - cz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > radius * radius) continue;
+      const d = Math.sqrt(d2) || 1;
+      const f = 1 - d / radius;
+      s.py = 8 + Math.random() * 40 * f;
+      this.vx[s.id] = (dx / d) * (60 + 150 * f) + (Math.random() - 0.5) * 40;
+      this.vz[s.id] = (dz / d) * (60 + 150 * f) + (Math.random() - 0.5) * 40;
+      this.vy[s.id] = 120 + Math.random() * 220 * f;
+      this.spin[s.id] = (Math.random() - 0.5) * 16;
+      this.awake[s.id] = 0;
+      this.wake(s.id);
+      n++;
+    }
+    return n;
+  }
+
   rebuildGrid() {
     this.grid.clear();
     for (const s of this.spawns) {

@@ -29,6 +29,29 @@ let wpRing = null, wpBeam = null, wpArrow = null;
 let flagPoleIM = null, flagClothIM = null;
 let sunLight = null;
 let playerLimbs = [], walkPhase = 0;
+
+// --- graphics quality -------------------------------------------------------
+// Set BEFORE init(); grass count and shadow map size are baked at build time,
+// so changing quality in-game reloads the page.
+export const QUALITY = {
+  // `draw` is how far ahead of the camera the 1,500 field minis are drawn —
+  // they dominate the triangle count, so this is the real low-end lever
+  low:  { grass: 0,     shadow: 0,    dpr: 1.0,  draw: 620,  label: 'Low' },
+  med:  { grass: 15000, shadow: 1024, dpr: 1.25, draw: 1050, label: 'Medium' },
+  high: { grass: 35000, shadow: 2048, dpr: 1.5,  draw: 1500, label: 'High' },
+};
+let QK = 'high';
+export function setQuality(k) { if (QUALITY[k]) QK = k; return QK; }
+export function getQuality() { return QK; }
+export function autoQuality() {
+  // coarse pointer + small viewport ⇒ phone/tablet; be conservative by default
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const small = Math.min(screen.width, screen.height) < 900;
+  const cores = navigator.hardwareConcurrency || 4;
+  if (touch && small) return 'low';
+  if (touch || cores <= 4) return 'med';
+  return 'high';
+}
 let penSlabs = [];       // per pen: { mesh, base:Color }
 let signCtxs = [];       // per pen: { canvas, ctx, tex }
 const flashes = [];      // { idx, t }
@@ -61,13 +84,14 @@ const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
 // ---------------------------------------------------------------------------
 export function init(canvas) {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(DPR);
+  const Q = QUALITY[QK];
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: QK !== 'low' });
+  renderer.setPixelRatio(Math.min(DPR, Q.dpr));
   // physically-based pipeline: linear lighting → ACES filmic → sRGB
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.78;   // ⚠️ sun + IBL + ACES blows out sand above ~0.9
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = Q.shadow > 0;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   scene = new THREE.Scene();
@@ -111,8 +135,8 @@ export function init(canvas) {
   // tight ortho box gives crisp contact shadows across a 3,000-unit world
   const sun = new THREE.DirectionalLight(0xfff0d4, 1.75);
   sun.position.set(-620, 900, -520);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.castShadow = Q.shadow > 0;
+  sun.shadow.mapSize.set(Q.shadow || 512, Q.shadow || 512);
   sun.shadow.camera.near = 100;
   sun.shadow.camera.far = 2600;
   const S0 = 620;
@@ -520,7 +544,7 @@ export function buildWorld(cfg) {
   // --- real 3D grass on the lawn -------------------------------------------
   // ~9,000 instanced blades placed once on valid lawn ground, bending in the
   // wind entirely in the vertex shader (zero CPU cost per frame).
-  {
+  if (QUALITY[QK].grass > 0) {                        // Low quality: painted lawn only
     const BH = 9;                                     // blade height
     const blade = new THREE.ConeGeometry(1.15, BH, 3, 1, true);
     blade.translate(0, BH / 2, 0);                    // pivot at the root
@@ -563,8 +587,8 @@ export function buildWorld(cfg) {
     };
     // grown in TUFTS — uniform scatter reads as scattered spikes, clumps read
     // as turf. ~5,000 tufts × 7 blades, only 3 triangles each.
-    const N = 35000, PER = 7;
-    const gim = new THREE.InstancedMesh(blade, gmat, N);
+    const N = QUALITY[QK].grass, PER = 7;
+    const gim = new THREE.InstancedMesh(blade, gmat, Math.max(1, N));
     gim.castShadow = false; gim.receiveShadow = true;
     let gi = 0;
     for (let t = 0; t < N * 3 && gi < N; t++) {
@@ -784,8 +808,24 @@ export function rebuildDynamic(props, deco) {
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a6a3e });
   const darkWood = new THREE.MeshStandardMaterial({ color: 0x6b4f2c });
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x8f8d84 });
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0x3f7d38 });
-  const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x2f6a45 });
+  // foliage sways on the same wind clock as the grass (vertex shader, no CPU)
+  const swayLeaves = (mat) => {
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = grassTimeUniform;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vec3 owp = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          float lift = smoothstep(6.0, 46.0, transformed.y + owp.y);
+          float sw = sin(uTime * 1.15 + owp.x * 0.012 + owp.z * 0.009)
+                   + 0.35 * sin(uTime * 2.3 + owp.z * 0.03);
+          transformed.x += sw * lift * 2.6;
+          transformed.z += sw * lift * 1.3;`);
+    };
+    return mat;
+  };
+  const leafMat = swayLeaves(new THREE.MeshStandardMaterial({ color: 0x3f7d38, roughness: 0.92 }));
+  const leafMat2 = swayLeaves(new THREE.MeshStandardMaterial({ color: 0x2f6a45, roughness: 0.92 }));
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2e });
   for (const pr of CFG.props) {
     let m;
@@ -851,15 +891,37 @@ export function rebuildDynamic(props, deco) {
   for (const d of CFG.deco) {
     const s = d.s / 34;
     let g = new THREE.Group();
-    if (d.e === '\u{1F333}') {          // round tree
-      const t = new THREE.Mesh(new THREE.CylinderGeometry(3.5 * s, 4.5 * s, 26 * s), trunkMat); t.position.y = 13 * s;
-      const c1 = new THREE.Mesh(new THREE.SphereGeometry(17 * s), leafMat); c1.position.y = 34 * s;
-      g.add(t, c1);
-    } else if (d.e === '\u{1F332}') {   // conifer
-      const t = new THREE.Mesh(new THREE.CylinderGeometry(3 * s, 4 * s, 18 * s), trunkMat); t.position.y = 9 * s;
-      const c1 = new THREE.Mesh(new THREE.ConeGeometry(15 * s, 26 * s, 8), leafMat2); c1.position.y = 28 * s;
-      const c2 = new THREE.Mesh(new THREE.ConeGeometry(11 * s, 20 * s, 8), leafMat2); c2.position.y = 42 * s;
-      g.add(t, c1, c2);
+    if (d.e === '\u{1F333}') {          // broadleaf: tapered trunk, boughs, layered canopy
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(2.6 * s, 5.2 * s, 30 * s, 7), trunkMat);
+      t.position.y = 15 * s;
+      g.add(t);
+      for (let b = 0; b < 3; b++) {     // boughs lifting into the crown
+        const a2 = b * 2.1 + 0.4;
+        const bo = new THREE.Mesh(new THREE.CylinderGeometry(1.2 * s, 2.2 * s, 15 * s, 5), trunkMat);
+        bo.position.set(Math.cos(a2) * 5 * s, 30 * s, Math.sin(a2) * 5 * s);
+        bo.rotation.set(Math.sin(a2) * 0.5, 0, -Math.cos(a2) * 0.5);
+        g.add(bo);
+      }
+      // several overlapping clumps read as foliage; one sphere reads as a ball
+      const crown = [[0, 38, 0, 15], [-9, 34, 4, 11], [9, 35, -3, 11.5],
+                     [2, 44, 6, 10], [-4, 43, -6, 9.5]];
+      for (const [ox, oy, oz, r] of crown) {
+        const m2 = new THREE.Mesh(new THREE.SphereGeometry(r * s, 8, 6), leafMat);
+        m2.position.set(ox * s, oy * s, oz * s);
+        m2.scale.y = 0.82;
+        g.add(m2);
+      }
+    } else if (d.e === '\u{1F332}') {   // conifer: stacked tiers, thinning upward
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(2.2 * s, 4 * s, 20 * s, 6), trunkMat);
+      t.position.y = 10 * s;
+      g.add(t);
+      for (let i = 0; i < 4; i++) {
+        const r = (16 - i * 3.2) * s, h = (18 - i * 2.4) * s;
+        const c1 = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8), leafMat2);
+        c1.position.y = (20 + i * 9) * s;
+        c1.rotation.y = i * 0.6;
+        g.add(c1);
+      }
     } else if (d.e === '\u{1F33C}') {   // flowers
       for (let i = 0; i < 3; i++) {
         const f = new THREE.Mesh(new THREE.SphereGeometry(2.6 * s),
@@ -1225,7 +1287,9 @@ export function frame(io) {
   // Culled to a box around the view (camera looks north with fixed yaw, so this
   // is exact enough): everything behind the camera or far ahead is skipped, which
   // keeps the 1,500-object field cheap on mobile.
-  const cullBack = P.y + 300, cullFront = P.y - 1500 * camZoom, cullSide = 1150 * camZoom;
+  const drawD = QUALITY[QK].draw;
+  const cullBack = P.y + 300, cullFront = P.y - drawD * camZoom,
+        cullSide = drawD * 0.77 * camZoom;
   for (let i = 0; i < SPl.length; i++) {
     const mesh = miniMeshes[i], start = spStart[i], qty = SPl[i].qty;
     const mk = miniS[i];

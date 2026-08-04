@@ -173,6 +173,26 @@ tried and reverted. Stripes are flattened patches on the flanks/spine.
   arms counter-swing off `walkPhase` and ease back to a stand when you stop.
 - **Physics audio**: `sfx.thud()` on landing (throttled 70 ms, and only within
   620 units of the player) and `sfx.rustle()` while actually shoving toys.
+- **Trees** are layered: tapered trunk + boughs + 5 overlapping crown clumps
+  (one sphere reads as a lollipop), conifers are 4 stacked thinning tiers.
+  Foliage sways on the same `grassTimeUniform` wind clock.
+- **Chest spill**: `phys.spill(x, z)` erupts every loose toy within 320 units of
+  the chest — fired by `newZoo()` so a fresh scatter happens in front of you.
+
+**Graphics quality** (`QUALITY` in render3d, cycled by the 🎚️ button):
+
+| | grass | shadow map | DPR | mini draw distance |
+|---|---|---|---|---|
+| Low | none | off | 1.0 | 620 |
+| Medium | 15k | 1024 | 1.25 | 1050 |
+| High | 35k | 2048 | 1.5 | 1500 |
+
+Auto-detected at first boot (`autoQuality()`: coarse pointer + small screen ⇒
+Low; touch or ≤4 cores ⇒ Medium), then remembered. Grass count and shadow-map
+size are baked when the world is built, so changing it prompts a reload.
+⚠️ **The 1,500 minis dominate the triangle count, not the grass** — measured:
+turning grass off alone only went 1.16M → 942K, but the draw-distance cut took
+the entrance view to **461K**. Always tune `draw` first for low-end devices.
 
 ## 6c. Physics (`js/physics.js`)
 
