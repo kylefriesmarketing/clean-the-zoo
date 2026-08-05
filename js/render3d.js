@@ -29,6 +29,9 @@ let wpRing = null, wpBeam = null, wpArrow = null;
 let flagPoleIM = null, flagClothIM = null;
 let sunLight = null;
 let playerLimbs = [], walkPhase = 0;
+let motes = null, moteSeed = [];
+let birds = null, birdState = [], flutter = null, flutState = [], dfly = null, dflyState = [];
+let rippleIM = null, ripples = [];
 
 // --- graphics quality -------------------------------------------------------
 // Set BEFORE init(); grass count and shadow map size are baked at build time,
@@ -154,7 +157,8 @@ export function init(canvas) {
   pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
   pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
   pPts = new THREE.Points(pGeo, new THREE.PointsMaterial({
-    size: 7, vertexColors: true, transparent: true, opacity: 0.95,
+    size: 8, vertexColors: true, transparent: true, opacity: 0.95,
+    map: dotTexture(), alphaTest: 0.02,
     depthWrite: false, sizeAttenuation: true }));
   pPts.frustumCulled = false;
   scene.add(pPts);
@@ -228,6 +232,23 @@ function normalFromCanvas(cv, strength = 2.2) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
+// soft round sprite for every Points system — untextured PointsMaterial draws
+// hard SQUARES, which read as confetti rather than dust or sparks
+let DOT = null;
+function dotTexture() {
+  if (DOT) return DOT;
+  const s = 64;
+  const cv = document.createElement('canvas'); cv.width = cv.height = s;
+  const c = cv.getContext('2d');
+  const g = c.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = g; c.fillRect(0, 0, s, s);
+  DOT = new THREE.CanvasTexture(cv);
+  return DOT;
+}
+
 // neutral value-noise used as a world-space detail multiply (tiles seamlessly
 // because every blob is drawn wrapped across all four edges)
 let GRAIN = null;
@@ -691,6 +712,32 @@ export function buildWorld(cfg) {
   }
   worldGroup.add(gp);
 
+  // --- ambient wildlife -----------------------------------------------------
+  // Nothing to do with the sim: birds riding thermals overhead, butterflies
+  // wandering the lawn, dragonflies skimming the water. Pure life.
+  buildFlyers(cfg);
+
+  // drifting pollen / dust motes hanging in the sunlight (follows the camera)
+  {
+    const n = 190;
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(n * 3);
+    moteSeed = [];
+    for (let i = 0; i < n; i++) {
+      // kept above head height — motes down at ground level read as litter
+      moteSeed.push({ x: (Math.random() - 0.5) * 820, y: 55 + Math.random() * 150,
+                      z: (Math.random() - 0.5) * 820, p: Math.random() * 6.283,
+                      s: 0.35 + Math.random() * 0.8 });
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    motes = new THREE.Points(g, new THREE.PointsMaterial({
+      size: 3.0, color: 0xfff0cc, transparent: true, opacity: 0.30,
+      map: dotTexture(), depthWrite: false,
+      blending: THREE.AdditiveBlending, sizeAttenuation: true }));
+    motes.frustumCulled = false;
+    scene.add(motes);
+  }
+
   // drifting cloud shadows over the whole zoo
   clouds = [];
   const cloudGeo = new THREE.CircleGeometry(1, 26);
@@ -797,6 +844,89 @@ function buildPenDressing(unitBox) {
           p.y + 14 + Math.random() * (p.h - 28), 1, 1, 1);
   });
   worldGroup.add(lilyIM);
+}
+
+// --- ambient wildlife -------------------------------------------------------
+function buildFlyers(cfg) {
+  // a bird: two swept wings + a body, flapped by scaling the wings in Y
+  const birdG = new THREE.BufferGeometry();
+  {
+    const shape = new THREE.BufferGeometry();
+    const body = new THREE.CapsuleGeometry(1.5, 5, 3, 6).toNonIndexed();
+    body.rotateX(Math.PI / 2);
+    const wl = new THREE.ConeGeometry(2.2, 13, 3).toNonIndexed();
+    wl.rotateZ(Math.PI / 2); wl.translate(-7, 0, 0);
+    const wr = wl.clone(); wr.translate(14, 0, 0);
+    const merge = [body, wl, wr];
+    let tot = 0; for (const g of merge) tot += g.attributes.position.count;
+    const pos = new Float32Array(tot * 3), nor = new Float32Array(tot * 3);
+    let o = 0;
+    for (const g of merge) {
+      pos.set(g.attributes.position.array, o * 3);
+      nor.set(g.attributes.normal.array, o * 3);
+      o += g.attributes.position.count; g.dispose();
+    }
+    shape.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    shape.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    birdG.copy(shape);
+  }
+  const birdMat = new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.9, envMapIntensity: 0.6 });
+  birds = new THREE.InstancedMesh(birdG, birdMat, 7);
+  birds.frustumCulled = false;
+  birdState = [];
+  for (let i = 0; i < 7; i++) {
+    birdState.push({
+      cx: 600 + Math.random() * 1800, cz: 500 + Math.random() * 1900,
+      r: 260 + Math.random() * 420, y: 165 + Math.random() * 120,
+      a: Math.random() * 6.283, sp: 0.13 + Math.random() * 0.12,
+      flap: Math.random() * 6.283,
+    });
+  }
+  scene.add(birds);
+
+  // butterflies drifting over the lawn
+  const wing = new THREE.PlaneGeometry(7, 5);
+  const bfMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, side: THREE.DoubleSide, roughness: 0.8, envMapIntensity: 0.7 });
+  flutter = new THREE.InstancedMesh(wing, bfMat, 46);
+  flutter.frustumCulled = false;
+  flutState = [];
+  const bfCols = [0xff8a1f, 0x2f7dff, 0xf0d02a, 0xe88aa8, 0xdfe8f0, 0x9a5ae0];
+  for (let i = 0; i < 46; i++) {
+    const s = { x: Math.random() * cfg.WORLD.w, z: Math.random() * cfg.WORLD.h,
+      y: 22 + Math.random() * 40, a: Math.random() * 6.283,
+      sp: 26 + Math.random() * 26, p: Math.random() * 6.283, turn: 0 };
+    flutState.push(s);
+    flutter.setColorAt(i, _c.set(bfCols[i % bfCols.length]));
+  }
+  scene.add(flutter);
+
+  // dragonflies skimming the water pens
+  const wpens = CFG.PENS.filter(p => p.hab.key === 'pond' || p.hab.key === 'aquarium');
+  dfly = new THREE.InstancedMesh(new THREE.PlaneGeometry(4.5, 1.6),
+    new THREE.MeshStandardMaterial({ color: 0x7fe8d8, side: THREE.DoubleSide,
+      transparent: true, opacity: 0.85, roughness: 0.5 }), 26);
+  dfly.frustumCulled = false;
+  dflyState = [];
+  for (let i = 0; i < 26; i++) {
+    const pen = wpens[i % Math.max(1, wpens.length)];
+    dflyState.push({ cx: pen ? pen.x + pen.w / 2 : 1500, cz: pen ? pen.y + pen.h / 2 : 1500,
+      r: 14 + Math.random() * 26, a: Math.random() * 6.283,
+      sp: 1.4 + Math.random() * 1.6, y: 14 + Math.random() * 12, p: Math.random() * 6.283 });
+  }
+  scene.add(dfly);
+
+  // expanding ripple rings (swimmers + splashes)
+  rippleIM = new THREE.InstancedMesh(new THREE.RingGeometry(0.8, 1, 20),
+    new THREE.MeshBasicMaterial({ color: 0xdff4ff, transparent: true, opacity: 0.5,
+      side: THREE.DoubleSide, depthWrite: false }), 60);
+  rippleIM.frustumCulled = false; rippleIM.count = 0;
+  scene.add(rippleIM);
+}
+
+export function ripple(x, z, y = 6, life = 1.5, max = 34) {
+  if (ripples.length > 55) return;
+  ripples.push({ x, z, y, t: 0, life, max });
 }
 
 // per-seed scatter: props & deco (called again by newZoo with the fresh arrays)
@@ -1340,12 +1470,17 @@ export function frame(io) {
       }
       d.vang = tv;
       if (d.mode === 'sleep') roll = 0.42;                      // dozing lean
+      let pitch = 0;
+      if (d.mode === 'graze') pitch = 0.42 + Math.sin(simT * 2.4 + ph) * 0.10;  // head down
+      else if (d.mode === 'look') tv += Math.sin(simT * 1.5 + ph) * 0.55;       // scanning
       const spinY = d.born < 1 ? (1 - d.born) * 2.2 : 0;        // newborn twirl
       _p.set(d.x, lift, d.y);
       _s.set(grow, grow, grow);
       _e.set(0, tv + spinY, 0);
       _q.setFromEuler(_e);
-      if (roll) _q.multiply(_q2.setFromEuler(_e.set(0, 0, roll)));
+      if (roll || pitch) _q.multiply(_q2.setFromEuler(_e.set(pitch, 0, roll)));
+      // swimmers push a ripple ring out behind them
+      if (motion === 'swim' && d.mode === 'walk' && Math.random() < dt * 1.6) ripple(d.x, d.y, 5.5, 1.8, 22);
       _m.compose(_p, _q, _s);
       mesh.setMatrixAt(n++, _m);
       if (shN < 618) {
@@ -1452,6 +1587,87 @@ export function frame(io) {
     for (const im of touched) if (im.instanceColor) im.instanceColor.needsUpdate = true;
   }
 
+  // --- ambient life ---------------------------------------------------------
+  if (birds) {
+    for (let i = 0; i < birdState.length; i++) {
+      const b = birdState[i];
+      b.a += b.sp * dt;
+      b.flap += dt * 7;
+      const x = b.cx + Math.cos(b.a) * b.r, z = b.cz + Math.sin(b.a) * b.r;
+      _p.set(x, b.y + Math.sin(b.a * 2.3) * 16, z);
+      _e.set(0, -b.a + Math.PI / 2, Math.sin(b.flap) * 0.5);   // bank + wing flap
+      _q.setFromEuler(_e);
+      _s.set(1, 0.55 + Math.abs(Math.sin(b.flap)) * 0.9, 1);
+      _m.compose(_p, _q, _s);
+      birds.setMatrixAt(i, _m);
+    }
+    birds.instanceMatrix.needsUpdate = true;
+  }
+  if (flutter) {
+    let fn = 0;
+    for (const f of flutState) {
+      f.turn += (Math.random() - 0.5) * dt * 6;
+      f.a += f.turn * dt;
+      f.p += dt * 13;
+      f.x += Math.sin(f.a) * f.sp * dt;
+      f.z += Math.cos(f.a) * f.sp * dt;
+      if (f.x < 0 || f.x > CFG.WORLD.w) { f.a = -f.a; f.x = Math.max(4, Math.min(CFG.WORLD.w - 4, f.x)); }
+      if (f.z < 0 || f.z > CFG.WORLD.h) { f.a = Math.PI - f.a; f.z = Math.max(4, Math.min(CFG.WORLD.h - 4, f.z)); }
+      // only draw the ones near the camera; the rest keep wandering unseen
+      if (Math.abs(f.x - P.x) > 900 || f.z > P.y + 300 || f.z < P.y - 1300) continue;
+      _p.set(f.x, f.y + Math.sin(f.p * 0.5) * 7, f.z);
+      _e.set(1.15, f.a, Math.sin(f.p) * 1.15);                 // wing beat
+      _q.setFromEuler(_e);
+      _s.set(1, 1, 1);
+      _m.compose(_p, _q, _s);
+      flutter.setMatrixAt(fn++, _m);
+    }
+    flutter.count = fn;
+    flutter.instanceMatrix.needsUpdate = true;
+  }
+  if (dfly) {
+    let dn = 0;
+    for (const d of dflyState) {
+      d.a += d.sp * dt;
+      const x = d.cx + Math.cos(d.a) * d.r, z = d.cz + Math.sin(d.a) * d.r;
+      if (Math.abs(x - P.x) > 700 || Math.abs(z - P.y) > 900) continue;
+      _p.set(x, d.y + Math.sin(simT * 3 + d.p) * 3, z);
+      _e.set(0, -d.a, 0);
+      _q.setFromEuler(_e);
+      _s.set(1, 1, 1);
+      _m.compose(_p, _q, _s);
+      dfly.setMatrixAt(dn++, _m);
+    }
+    dfly.count = dn;
+    dfly.instanceMatrix.needsUpdate = true;
+  }
+  if (motes) {
+    const arr = motes.geometry.attributes.position.array;
+    for (let i = 0; i < moteSeed.length; i++) {
+      const m2 = moteSeed[i];
+      m2.p += dt * m2.s;
+      // wrapped around the camera so the air is always full of dust
+      let mx = m2.x + Math.sin(m2.p) * 26 + P.x, mz = m2.z + Math.cos(m2.p * 0.7) * 20 + P.y;
+      arr[i * 3] = mx; arr[i * 3 + 1] = m2.y + Math.sin(m2.p * 1.3) * 8; arr[i * 3 + 2] = mz;
+    }
+    motes.geometry.attributes.position.needsUpdate = true;
+  }
+  if (rippleIM) {
+    let rn = 0;
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const r = ripples[i]; r.t += dt;
+      if (r.t > r.life) { ripples.splice(i, 1); continue; }
+      const f = r.t / r.life;
+      _p.set(r.x, r.y, r.z);
+      _s.setScalar(4 + f * r.max);
+      _m.compose(_p, _shadowQuat, _s);
+      rippleIM.setMatrixAt(rn++, _m);
+    }
+    rippleIM.count = rn;
+    if (rn) rippleIM.instanceMatrix.needsUpdate = true;
+    rippleIM.material.opacity = 0.42;
+  }
+
   // ambient world motion: wind, flowing water, drifting cloud shadows, beams
   grassTimeUniform.value = simT;
   if (waterMat) waterMat.opacity = 0.5 + Math.sin(simT * 1.5) * 0.08;
@@ -1508,6 +1724,10 @@ export function stats() {
   for (const m of miniMeshes) drawn += m.count;
   for (const m of bigMeshes) big += m.count;
   return { minisDrawn: drawn, displaysDrawn: big, zoom: camZoom,
+           birds: birds ? birds.count : 0,
+           butterflies: flutter ? flutter.count : 0,
+           dragonflies: dfly ? dfly.count : 0,
+           ripples: ripples.length, motes: moteSeed.length,
            calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
 }
 

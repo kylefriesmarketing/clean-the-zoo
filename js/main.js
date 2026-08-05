@@ -311,7 +311,14 @@ function placeById(id, silent) {
     award(POINTS.place, px, py - 14);
     sfx.correct(); setTimeout(() => sfx.transform(), 120);
     burst(px, py, sp.tint, 16);
-    if (ready3d) r3d.beam(px, py);          // the transformation light pillar
+    if (ready3d) {
+      r3d.beam(px, py);                     // the transformation light pillar
+      // splash instead of dust when the animal lands in a water enclosure
+      if (hab.key === 'aquarium' || hab.key === 'pond') {
+        r3d.ripple(px, py, 6, 1.6, 40);
+        r3d.burst(px, py, '#cfeaff', 12);
+      }
+    }
     if (G.placedBySp[s.sp] === sp.qty) {
       award(POINTS.species);
       msg(`✅ Species complete! All ${sp.qty} ${sp.name}s are home! +${POINTS.species}⭐`, 'good');
@@ -631,6 +638,18 @@ function update(dt) {
     if (awake > 3 && p.moving && G.rustleT <= 0) { sfx.rustle(); G.rustleT = 0.16; }
   }
 
+  // footfalls kick up dust on sand, clippings on grass — the surface tells you
+  // where you are without looking down
+  if (p.moving && ready3d && G.settings.particles) {
+    G.stepT = (G.stepT || 0) - dt;
+    if (G.stepT <= 0) {
+      G.stepT = 0.30;
+      const onSand = inField(p.x, p.y, -20);
+      const inHab = habAt(p.x, p.y);
+      burst(p.x, p.y - 6, onSand ? '#cbb68d' : inHab ? '#b9a98a' : '#6f9a52', onSand ? 4 : 3);
+    }
+  }
+
   // trail for carried minis (world positions of held animals live here too)
   G.trail.unshift({ x: p.x, y: p.y });
   if (G.trail.length > 60) G.trail.pop();
@@ -685,14 +704,25 @@ function update(dt) {
         d.born = Math.min(1, d.born + dt * 2.2);
         d.t -= dt;
         if (d.t <= 0) {
-          if (d.mode === 'idle' && Math.random() < 0.55) {
+          const roll = Math.random();
+          if (d.mode === 'idle' && roll < 0.42) {
             const pen = penOf[s.idx];
             d.tx = pen.x + 18 + Math.random() * (pen.w - 36);
             d.ty = pen.y + pen.h * 0.42 + Math.random() * (pen.h * 0.58 - 42);
             d.mode = 'walk';
-          } else if (Math.random() < 0.18) { d.mode = 'sleep'; d.t = 3 + Math.random() * 4; continue; }
-          else d.mode = 'idle';
-          d.t = 1.5 + Math.random() * 3;
+          } else if (roll < 0.60) { d.mode = 'graze'; d.t = 2 + Math.random() * 3.5; }
+          else if (roll < 0.74) { d.mode = 'look'; d.t = 1.4 + Math.random() * 2; }
+          else if (roll < 0.86) { d.mode = 'sleep'; d.t = 3 + Math.random() * 4; continue; }
+          else {
+            d.mode = 'idle';
+            // an occasional call, but only if you're close enough to hear it
+            if (Math.random() < 0.30 &&
+                (d.x - p.x) ** 2 + (d.y - p.y) ** 2 < 520 * 520) {
+              sfx.call(s.idx);
+              if (ready3d) r3d.burst(d.x, d.y, '#ffffff', 3);
+            }
+          }
+          if (d.mode !== 'sleep') d.t = 1.5 + Math.random() * 3;
         }
         if (d.mode === 'walk') {
           const dx = d.tx - d.x, dy = d.ty - d.y, dd = Math.hypot(dx, dy);

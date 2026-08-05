@@ -79,6 +79,21 @@ export const sfx = {
   thud()     { tone(150 + Math.random() * 50, 0.09, { type: 'triangle', vol: 0.10, slide: -60 });
                noise(0.05, { vol: 0.04, hp: 900 }); },
   rustle()   { noise(0.13, { vol: 0.035, hp: 1600 }); },
+  // a short animal call — pitch and shape derived from the species index, so
+  // every species has a consistent "voice" without any audio files
+  call(idx) {
+    const base = 190 + (idx * 53) % 520;
+    const kind = idx % 3;
+    if (kind === 0) {                       // a two-note chirp
+      tone(base * 2, 0.09, { type: 'triangle', vol: 0.055, slide: 140 });
+      tone(base * 2.4, 0.08, { type: 'triangle', vol: 0.045, at: 0.10, slide: -90 });
+    } else if (kind === 1) {                // a low call
+      tone(base * 0.7, 0.22, { type: 'sine', vol: 0.06, slide: -50 });
+    } else {                                // a rasp
+      tone(base, 0.14, { type: 'square', vol: 0.022, slide: -70 });
+      noise(0.10, { vol: 0.018, hp: 700 });
+    }
+  },
 };
 
 // --- ambient beds (per-zone; switched by main on habitat change) -------------

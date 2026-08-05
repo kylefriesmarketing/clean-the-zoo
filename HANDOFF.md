@@ -179,6 +179,23 @@ tried and reverted. Stripes are flattened patches on the flanks/spine.
 - **Chest spill**: `phys.spill(x, z)` erupts every loose toy within 320 units of
   the chest — fired by `newZoo()` so a fresh scatter happens in front of you.
 
+**Ambient life** (all free/procedural — no generated assets anywhere in this game):
+- **Flyers**: 7 birds riding circular thermals (banking + wing flap by scaling
+  the wing axis), 46 butterflies wandering the lawn, 26 dragonflies orbiting the
+  water pens. Butterflies/dragonflies are culled to a box around the camera but
+  keep wandering unseen, so the world doesn't "start" when you look at it.
+- **Animal behaviour**: displays now cycle idle / walk / **graze** (head pitched
+  down, bobbing) / **look** (head scanning) / sleep, and occasionally **call** —
+  `sfx.call(idx)` derives pitch and shape from the species index, so every
+  species has a consistent voice with no audio files. Calls only fire within 520
+  units so the zoo isn't a wall of noise.
+- **Particles**: footfall puffs tinted by surface (sand / habitat floor / grass),
+  splash + expanding ripple ring when an animal is placed in a water pen,
+  ripples trailing swimmers, and ~190 dust motes drifting in the air around the
+  camera. ⚠️ untextured `PointsMaterial` draws hard SQUARES — every Points system
+  uses `dotTexture()` (a soft radial sprite) or the motes read as confetti.
+- `__ctz.rstats()` reports birds / butterflies / dragonflies / ripples / motes.
+
 **Graphics quality** (`QUALITY` in render3d, cycled by the 🎚️ button):
 
 | | grass | shadow map | DPR | mini draw distance |
